@@ -128,7 +128,7 @@ export default {
         const t = Date.parse(hit.timestamp);
         const u = bumperOf(hit);
         await send(env, c, {
-          content: u ? `<@${u.id}> さん、${b.name}のBUMPありがとナス！` : `${b.name} くん、BUMPありがとナス！`,
+          content: u ? `<@${u.id}> さん、${b.name}のBUMPありがとナス！\n空気盛り上がってるか〜？\n(バッチェ盛り上がってますよ〜)` : `${b.name} のBUMPありがとナス！`,
           allowed_mentions: { parse: [] },
         });
         Object.assign(s, { phase: "cooldown", bumpedAt: t, lastSeen: t });
