@@ -2,12 +2,15 @@
 import { IMGS } from "./boards.js";
 import { dc, send, textOf, bumperOf, fetchHistory } from "./discord.js";
 import { fmt } from "./page.js";
-import { loadCfg, loadState, saveState, boardsOf } from "./store.js";
+import { loadCfg, loadState, patchState, boardsOf } from "./store.js";
 
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
 // embedの説明欄に並べるコマンドメンションの個数
 const CMD_REPEAT = 30;
+
+// 通知の送信に失敗し続けたとき、予定時刻からこの時間たったら諦めて監視に戻る(毎分再試行する)
+const GIVE_UP_MS = 30 * 60_000;
 
 // 見つからなかったときの原因調査用メモ
 const diagnose = (b, msgs) => {
@@ -57,7 +60,7 @@ export async function backfill(env, c, gs, keys) {
 }
 
 // 1サーバー分の処理。状態が変わったら true
-async function tick(env, c, gs, now, budget) {
+async function tick(env, gid, c, gs, now, budget) {
   const boards = boardsOf(c);
   let dirty = false;
 
@@ -76,9 +79,9 @@ async function tick(env, c, gs, now, budget) {
     try {
       const r = await dc(env, `/channels/${c.channelId}/messages?limit=20`);
       if (r.ok) msgs = await r.json();
-      else console.warn(`channel ${c.channelId}: Discord API ${r.status}`);
+      else console.warn(`guild ${gid} channel ${c.channelId}: Discord API ${r.status}`);
     } catch (e) {
-      console.error(`channel ${c.channelId}: ${e.message}`);
+      console.error(`guild ${gid} channel ${c.channelId}: ${e.message}`);
     }
   }
 
@@ -87,11 +90,12 @@ async function tick(env, c, gs, now, budget) {
     try {
       // 待機中: 2時間経ったら通知(本文はロールメンションだけ、コマンドメンションはembedの説明欄)
       if (s.phase === "cooldown") {
-        if (now >= s.bumpedAt + b.cooldownMs) {
+        const due = s.bumpedAt + b.cooldownMs;
+        if (now >= due) {
           const role = c.roleId;
           const spam = b.cmd ? "\n" + Array(CMD_REPEAT).fill(b.cmd).join(" ") : "";
           budget.left--;
-          await send(env, c.channelId, {
+          const r = await send(env, c.channelId, {
             content: role ? `<@&${role}>` : undefined,
             allowed_mentions: role ? { roles: [role] } : { parse: [] },
             embeds: [
@@ -104,8 +108,18 @@ async function tick(env, c, gs, now, budget) {
               },
             ],
           });
-          s.phase = "watching";
-          dirty = true;
+          if (r.ok) {
+            s.phase = "watching";
+            dirty = true;
+          } else if (now >= due + GIVE_UP_MS) {
+            // 権限不足・チャンネル削除などが直らないサーバーで、毎分リクエストを使い続けないようにする
+            console.error(`guild ${gid} board ${b.key}: 通知の送信に失敗し続けたので諦めます (Discord API ${r.status})`);
+            s.phase = "watching";
+            dirty = true;
+          } else {
+            // cooldown のままにして、次のcronで再試行する(KVには書かない)
+            console.warn(`guild ${gid} board ${b.key}: 通知の送信に失敗 (Discord API ${r.status})。次のcronで再試行します`);
+          }
         }
         continue;
       }
@@ -121,15 +135,17 @@ async function tick(env, c, gs, now, budget) {
         const t = Date.parse(hit.timestamp);
         const u = bumperOf(hit);
         budget.left--;
-        await send(env, c.channelId, {
+        const r = await send(env, c.channelId, {
           content: u ? `<@${u.id}> さん、${b.name}のBUMPありがとナス！\n空気盛り上がってるか〜？\n(バッチェ盛り上がってますよ〜)` : `${b.name} のBUMPありがとナス！`,
           allowed_mentions: { parse: [] },
         });
+        // 感謝メッセージは失敗しても、2時間後の通知のほうが大事なので待機に入る
+        if (!r.ok) console.warn(`guild ${gid} board ${b.key}: 感謝メッセージの送信に失敗 (Discord API ${r.status})`);
         Object.assign(s, { phase: "cooldown", bumpedAt: t, lastSeen: t });
         dirty = true;
       }
     } catch (e) {
-      console.error(`board ${b.key}: ${e.message}`);
+      console.error(`guild ${gid} board ${b.key}: ${e.message}`);
     }
   }
   return dirty;
@@ -142,13 +158,14 @@ export async function runCron(env) {
   const now = Date.now();
   const cfg = await loadCfg(env);
   const st = await loadState(env);
-  let dirty = false;
+  // 今回の処理で変わったサーバーだけ保存する。値が null なら状態の削除
+  const touched = {};
 
   // 設定が消えたサーバーの状態を掃除
   for (const g of Object.keys(st)) {
     if (!cfg[g]) {
       delete st[g];
-      dirty = true;
+      touched[g] = null;
     }
   }
 
@@ -160,12 +177,12 @@ export async function runCron(env) {
     const gid = ids[(start + k) % ids.length];
     try {
       const gs = (st[gid] ??= {});
-      if (await tick(env, cfg[gid], gs, now, budget)) dirty = true;
+      if (await tick(env, gid, cfg[gid], gs, now, budget)) touched[gid] = gs;
     } catch (e) {
       console.error(`guild ${gid}: ${e.message}`);
     }
   }
 
-  // 状態が変わった時だけKVに書き込む
-  if (dirty) await saveState(env, st);
+  // 変わったサーバー分だけ、最新の state に重ねて保存する(/backfill と同時でも互いを潰さない)
+  if (Object.keys(touched).length) await patchState(env, touched);
 }

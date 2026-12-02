@@ -11,6 +11,25 @@ export const loadState = (env) => load(env, "state");
 export const saveCfg = (env, v) => env.KV.put("cfg", JSON.stringify(v));
 export const saveState = (env, v) => env.KV.put("state", JSON.stringify(v));
 
+// state は1キーにまとめているので、読み込んでから時間があくと他の書き込みを潰してしまう。
+// 保存の直前に読み直して、自分が変えた部分だけを重ねる。
+// patch: { [guildId]: そのサーバーの状態 | null(削除) }
+export async function patchState(env, patch) {
+  const st = await loadState(env);
+  for (const [gid, gs] of Object.entries(patch)) {
+    if (gs === null) delete st[gid];
+    else st[gid] = gs;
+  }
+  await saveState(env, st);
+}
+
+// 1サーバー分の状態を最新の state から読み直して、fn で書き換えて保存する
+export async function updateGuildState(env, gid, fn) {
+  const st = await loadState(env);
+  fn((st[gid] ??= {}));
+  await saveState(env, st);
+}
+
 // そのサーバーで有効なボード(boards 未指定なら全部)
 export const boardsOf = (c) => {
   const keys = c.boards ?? BOARDS.map((b) => b.key);

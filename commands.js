@@ -3,7 +3,7 @@ import { BOARDS } from "./boards.js";
 import { dc } from "./discord.js";
 import { fmt } from "./page.js";
 import { json, reply, canManage } from "./interactions.js";
-import { loadCfg, saveCfg, loadState, saveState, boardsOf } from "./store.js";
+import { loadCfg, saveCfg, loadState, updateGuildState, boardsOf } from "./store.js";
 import { backfill } from "./notify.js";
 
 const opt = (i, name) => i.data.options?.find((o) => o.name === name)?.value;
@@ -92,11 +92,18 @@ function startBackfill(i, env, ctx, gid) {
         if (!c) {
           msg = "先に /setup で通知チャンネルを設定してください。";
         } else {
-          const st = await loadState(env);
-          const gs = (st[gid] ??= {});
+          // 履歴取得に数秒かかるので、cronと同時に state を書き換えても潰さないよう、
+          // 手元のコピーで調べて、変わったボードだけを保存直前の最新の state に反映する
+          const before = (await loadState(env))[gid] ?? {};
+          const gs = structuredClone(before);
           const keys = board === "all" ? BOARDS.map((b) => b.key) : [board];
           const { lines, dirty } = await backfill(env, c, gs, keys);
-          if (dirty) await saveState(env, st);
+          if (dirty) {
+            const changed = keys.filter((k) => JSON.stringify(gs[k]) !== JSON.stringify(before[k]));
+            await updateGuildState(env, gid, (cur) => {
+              for (const k of changed) cur[k] = gs[k];
+            });
+          }
           msg = lines.join("\n") || "対象のボードがありません。";
         }
       } catch (e) {

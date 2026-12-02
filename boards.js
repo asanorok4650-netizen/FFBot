@@ -1,4 +1,4 @@
-// 掲示板botの設定。追加はここに足すだけ。別チャンネルなら channelId: "..." を指定
+// 掲示板botの設定。追加はここに足すだけ。通知チャンネルはサーバーごとに /setup で設定する
 // cmd: 通知に添えるコマンドメンション(</コマンド名:コマンドID>)。未設定なら添えない
 export const BOARDS = [
   { key: "dissoku", name: "ディス速", botId: "761562078095867916", keyword: "アップしたよ", cooldownMs: 2 * 3600_000, cmd: "</up:1363739182672904354>" },
@@ -20,6 +20,3 @@ export const IMGS = [
   "https://cdn.jsdelivr.net/gh/asanorok4650-netizen/images@main/IMG_0235.jpeg",
   "https://cdn.jsdelivr.net/gh/asanorok4650-netizen/images@main/IMG_0907.gif",
 ];
-
-// 監視するチャンネル(ボードごとの指定がなければ環境変数のCHANNEL_ID)
-export const chOf = (b, env) => b.channelId ?? env.CHANNEL_ID;
