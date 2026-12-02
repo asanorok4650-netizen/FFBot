@@ -1,0 +1,8 @@
+{
+  "name": "bump-notifier",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "register": "node scripts/register-commands.mjs"
+  }
+}
