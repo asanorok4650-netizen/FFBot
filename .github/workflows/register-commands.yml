@@ -1,0 +1,19 @@
+name: Register Discord commands
+
+# 手動実行専用(Actions タブ → このワークフロー → Run workflow)
+# コマンドを変更したときだけ実行すればよい
+on:
+  workflow_dispatch:
+
+jobs:
+  register:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm run register
+        env:
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+          DISCORD_APP_ID: ${{ secrets.DISCORD_APP_ID }}

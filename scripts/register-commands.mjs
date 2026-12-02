@@ -1,5 +1,6 @@
-// スラッシュコマンドを登録する(コマンドを変えたときだけ手元で実行)
+// スラッシュコマンドを登録する(コマンドを変えたときだけ実行)
 //   DISCORD_TOKEN=... DISCORD_APP_ID=... npm run register
+// GitHub Actions の「Register Discord commands」からも実行できる
 import { BOARDS } from "../boards.js";
 
 const { DISCORD_TOKEN, DISCORD_APP_ID } = process.env;
@@ -45,3 +46,5 @@ const r = await fetch(`https://discord.com/api/v10/applications/${DISCORD_APP_ID
   body: JSON.stringify(commands),
 });
 console.log(r.status, await r.text());
+// 失敗したときはActionsで赤い×になるようにする
+if (!r.ok) process.exit(1);
