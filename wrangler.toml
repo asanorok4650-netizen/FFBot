@@ -11,4 +11,4 @@ crons = ["* * * * *"]
 [[kv_namespaces]]
 binding = "KV"
 # TODO: ダッシュボードの Storage & Databases > KV で、使っているnamespaceのIDに置き換える
-id = "ここにKVのnamespace ID"
+id = "0ebe5fd7df72474cbd5785075bccd44c"
