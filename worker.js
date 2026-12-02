@@ -89,19 +89,20 @@ export default {
       }
       const s = st[b.key];
 
-      // 待機中: 2時間経ったら通知
+      // 待機中: 2時間経ったら通知(ロールメンション + コマンドメンション)
       if (s.phase === "cooldown") {
         if (now >= s.bumpedAt + b.cooldownMs) {
           const role = env.NOTIFY_ROLE_ID;
+          const content = [role ? `<@&${role}>` : null, b.cmd].filter(Boolean).join("\n") || undefined;
           await send(env, c, {
-            content: role ? `<@&${role}>` : undefined,
+            content,
             allowed_mentions: role ? { roles: [role] } : { parse: [] },
             embeds: [
               {
                 title: `自分、${b.name}のBUMP通知いいっすか？`,
                 // TODO: 元コード69行目の末尾が画面で切れていたため、続きを補ってください
                 description:
-                  "BUMPしたそうだからBUMP通知ぶち込んでやるぜー\nいきなりメンションしてすみません！許してください！なんでもしますから！\n(なんでもするとは言ってない)",
+                  "BUMPしたそうだからBUMP通知ぶち込んでやるぜー\nいきなりメンションしてすみません！許してください！なんでもしますから！\n(なんでもするとは言ってな",
                 color: 8900346,
                 image: { url: pick(IMGS) },
               },

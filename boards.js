@@ -1,8 +1,9 @@
 // 掲示板botの設定。追加はここに足すだけ。別チャンネルなら channelId: "..." を指定
+// cmd: 通知に添えるコマンドメンション(</コマンド名:コマンドID>)。未設定なら添えない
 export const BOARDS = [
-  { key: "dissoku", name: "ディス速", botId: "761562078095867916", keyword: "アップしたよ", cooldownMs: 2 * 3600_000 },
-  { key: "dcafe", name: "DCafe", botId: "850493201064132659", keyword: "表示順位を上げました", cooldownMs: 2 * 3600_000 },
-  { key: "disboard", name: "DISBOARD", botId: "302050872383242240", keyword: "表示順をアップしたよ", cooldownMs: 2 * 3600_000 },
+  { key: "dissoku", name: "ディス速", botId: "761562078095867916", keyword: "アップしたよ", cooldownMs: 2 * 3600_000, cmd: "</up:1363739182672904354>" },
+  { key: "dcafe", name: "DCafe", botId: "850493201064132659", keyword: "表示順位を上げました", cooldownMs: 2 * 3600_000, cmd: "</up:980136954169536525>" },
+  { key: "disboard", name: "DISBOARD", botId: "302050872383242240", keyword: "表示順をアップしたよ", cooldownMs: 2 * 3600_000, cmd: "</bump:947088344167366698>" },
 ];
 
 // 通知の埋め込みに使う画像(公開されたhttps URL)
