@@ -1,0 +1,14 @@
+name = "bump-notifier"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+# ダッシュボードで設定した通常の環境変数(CHANNEL_ID, NOTIFY_ROLE_ID)を、デプロイで消さない
+keep_vars = true
+
+[triggers]
+crons = ["* * * * *"]
+
+[[kv_namespaces]]
+binding = "KV"
+# TODO: ダッシュボードの Storage & Databases > KV で、使っているnamespaceのIDに置き換える
+id = "ここにKVのnamespace ID"

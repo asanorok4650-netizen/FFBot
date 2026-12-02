@@ -1,58 +1,76 @@
 // bump通知Worker: cron毎分1本で複数の掲示板botをまとめて処理する
-
-const BOARDS = [
-  { key: "dissoku", name: "ディス速", botId: "761562078095867916", keyword: "アップしたよ", cooldownMs: 2 * 3600_000 },
-  { key: "dcafe", name: "DCafe", botId: "850493201064132659", keyword: "表示順位を上げました", cooldownMs: 2 * 3600_000 },
-  { key: "disboard", name: "DISBOARD", botId: "302050872383242240", keyword: "表示順をアップしたよ", cooldownMs: 2 * 3600_000 },
-  // 追加はここに足すだけ。別チャンネルなら channelId: "..." を指定
-];
-
-// 通知の埋め込みに使う画像(公開されたhttps URL)
-const IMGS = [
-  "https://cdn.jsdelivr.net/gh/asanorok4650-netizen/images@main/IMG_0824.jpeg",
-  "https://cdn.jsdelivr.net/gh/asanorok4650-netizen/images@main/IMG_0878.gif",
-  "https://cdn.jsdelivr.net/gh/asanorok4650-netizen/images@main/IMG_0877.gif",
-  "https://cdn.jsdelivr.net/gh/asanorok4650-netizen/images@main/20240618_214510.jpeg",
-  "https://cdn.jsdelivr.net/gh/asanorok4650-netizen/images@main/IMG_0880.jpeg",
-  "https://cdn.jsdelivr.net/gh/asanorok4650-netizen/images@main/IMG_4368.jpeg",
-  "https://cdn.jsdelivr.net/gh/asanorok4650-netizen/images@main/20260712_192419.jpeg",
-];
+import { BOARDS, IMGS, chOf } from "./boards.js";
+import { dc, send, textOf, fetchHistory } from "./discord.js";
+import { renderPage, fmt } from "./page.js";
 
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const enc = new TextEncoder();
 
-const dc = (env, path, init = {}) =>
-  fetch("https://discord.com/api/v10" + path, {
-    ...init,
-    headers: {
-      Authorization: `Bot ${env.DISCORD_TOKEN}`,
-      "Content-Type": "application/json",
-    },
-  });
+const loadState = async (env) => JSON.parse((await env.KV.get("state")) || "{}");
 
-const send = (env, ch, body) =>
-  dc(env, `/channels/${ch}/messages`, { method: "POST", body: JSON.stringify(body) });
+// 合言葉の照合(ADMIN_KEY はシークレットに入れる)
+const authed = (env, key) => {
+  if (!env.ADMIN_KEY || !key) return false;
+  const a = enc.encode(env.ADMIN_KEY);
+  const b = enc.encode(String(key));
+  return a.byteLength === b.byteLength && crypto.subtle.timingSafeEqual(a, b);
+};
 
-// content と embed の title/description をまとめた判定用テキスト
-const textOf = (m) =>
-  [m.content, ...(m.embeds || []).flatMap((e) => [e.title, e.description])].join("\n");
+// 過去ログから直近のbumpを探して、通知を予約する
+async function backfill(env, st, keys) {
+  const lines = [];
+  const cache = new Map();
+  const now = Date.now();
+  let dirty = false;
+
+  for (const b of BOARDS.filter((x) => keys.includes(x.key))) {
+    try {
+      const c = chOf(b, env);
+      if (!cache.has(c)) cache.set(c, await fetchHistory(env, c, 3));
+      const hit = cache.get(c).find((m) => m.author.id === b.botId && textOf(m).includes(b.keyword));
+      if (!hit) {
+        lines.push(`${b.name}: 直近300件にbumpが見つかりませんでした`);
+        continue;
+      }
+      const t = Date.parse(hit.timestamp);
+      const s = (st[b.key] ??= { phase: "watching", lastSeen: now });
+      if (s.phase === "cooldown" && s.bumpedAt >= t) {
+        lines.push(`${b.name}: すでに予約済みです`);
+        continue;
+      }
+      Object.assign(s, { phase: "cooldown", bumpedAt: t, lastSeen: Math.max(s.lastSeen ?? 0, t) });
+      dirty = true;
+      const at = t + b.cooldownMs;
+      lines.push(
+        at > now
+          ? `${b.name}: ${fmt(t)} のbumpを検知。${fmt(at)} に通知を予約しました`
+          : `${b.name}: ${fmt(t)} のbumpを検知。通知時刻を過ぎているので、次のcronですぐ通知されます`
+      );
+    } catch (e) {
+      lines.push(`${b.name}: 取得に失敗しました（${e.message}）`);
+    }
+  }
+  return { lines, dirty };
+}
 
 export default {
   async scheduled(_, env) {
     const now = Date.now();
-    const st = JSON.parse((await env.KV.get("state")) || "{}");
+    const st = await loadState(env);
     let dirty = false;
-    const ch = (b) => b.channelId ?? env.CHANNEL_ID;
 
     // 監視中のbotがあるチャンネルだけ、1回ずつメッセージ取得
     const cache = new Map();
     for (const b of BOARDS) {
+      const c = chOf(b, env);
       const phase = st[b.key]?.phase ?? "watching";
-      if (phase !== "watching" || cache.has(ch(b))) continue;
-      const r = await dc(env, `/channels/${ch(b)}/messages?limit=20`);
-      cache.set(ch(b), r.ok ? await r.json() : []);
+      if (phase !== "watching" || cache.has(c)) continue;
+      const r = await dc(env, `/channels/${c}/messages?limit=20`);
+      cache.set(c, r.ok ? await r.json() : []);
     }
 
     for (const b of BOARDS) {
+      const c = chOf(b, env);
       // 初回は現在時刻を lastSeen にして、過去のbumpを拾わないようにする
       if (!st[b.key]) {
         st[b.key] = { phase: "watching", lastSeen: now };
@@ -64,7 +82,7 @@ export default {
       if (s.phase === "cooldown") {
         if (now >= s.bumpedAt + b.cooldownMs) {
           const role = env.NOTIFY_ROLE_ID;
-          await send(env, ch(b), {
+          await send(env, c, {
             content: role ? `<@&${role}>` : undefined,
             allowed_mentions: role ? { roles: [role] } : { parse: [] },
             embeds: [
@@ -72,7 +90,7 @@ export default {
                 title: `自分、${b.name}のBUMP通知いいっすか？`,
                 // TODO: 元コード69行目の末尾が画面で切れていたため、続きを補ってください
                 description:
-                  "BUMPしたそうだからBUMP通知ぶち込んでやるぜー\nいきなりメンションしてすみません！許してください！なんでもしますから！\n(なんでもするとは言ってない)",
+                  "BUMPしたそうだからBUMP通知ぶち込んでやるぜー\nいきなりメンションしてすみません！許してください！なんでもしますから！\n(なんでもするとは言ってな",
                 color: 8900346,
                 image: { url: pick(IMGS) },
               },
@@ -85,7 +103,7 @@ export default {
       }
 
       // 監視中: bump検知 → 感謝メッセージ
-      const hit = (cache.get(ch(b)) || []).find(
+      const hit = (cache.get(c) || []).find(
         (m) =>
           m.author.id === b.botId &&
           Date.parse(m.timestamp) > s.lastSeen &&
@@ -93,7 +111,7 @@ export default {
       );
       if (hit) {
         const t = Date.parse(hit.timestamp);
-        await send(env, ch(b), { content: `${b.name} くん、BUMPありがとナス！` });
+        await send(env, c, { content: `${b.name} くん、BUMPありがとナス！` });
         Object.assign(s, { phase: "cooldown", bumpedAt: t, lastSeen: t });
         dirty = true;
       }
@@ -103,44 +121,29 @@ export default {
     if (dirty) await env.KV.put("state", JSON.stringify(st));
   },
 
-  // 次のbump通知予定を表示するページ(KVは読むだけ)
+  // 次の通知予定ページ + 過去bumpからの予約ボタン
   async fetch(req, env) {
-    const st = JSON.parse((await env.KV.get("state")) || "{}");
-    const now = Date.now();
-    const fmt = (t) =>
-      new Date(t).toLocaleString("ja-JP", {
-        timeZone: "Asia/Tokyo",
-        month: "numeric",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
+    const url = new URL(req.url);
 
-    const rows = BOARDS.map((b) => {
-      const s = st[b.key];
-      let status;
-      if (!s) {
-        status = "未初期化（次のcronで開始）";
-      } else if (s.phase === "cooldown") {
-        const at = s.bumpedAt + b.cooldownMs;
-        status =
-          at > now
-            ? `${fmt(at)} に通知予定（あと${Math.ceil((at - now) / 60000)}分）`
-            : "まもなく通知";
+    if (req.method === "POST" && url.pathname === "/backfill") {
+      const form = await req.formData();
+      let msg;
+      if (!env.ADMIN_KEY) {
+        msg = "ADMIN_KEY が未設定です";
+      } else if (!authed(env, form.get("key"))) {
+        msg = "合言葉が違います";
       } else {
-        status = "bump待ち（次のbumpを検知すると2時間のカウント開始）";
+        const board = form.get("board");
+        const keys = board === "all" ? BOARDS.map((b) => b.key) : [board];
+        const st = await loadState(env);
+        const { lines, dirty } = await backfill(env, st, keys);
+        if (dirty) await env.KV.put("state", JSON.stringify(st));
+        msg = lines.join("\n");
       }
-      return `<tr><td>${b.name}</td><td>${status}</td></tr>`;
-    }).join("");
+      return Response.redirect(`${url.origin}/?r=${encodeURIComponent(msg)}`, 303);
+    }
 
-    const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>bump-notifier</title>
-<style>body{font-family:sans-serif;margin:2rem}td,th{padding:.5rem 1rem;border-bottom:1px solid #ccc;text-align:left}</style>
-</head><body><h1>次のbump通知予定</h1>
-<table><tr><th>掲示板</th><th>状態</th></tr>${rows}</table>
-<p>更新: ${fmt(now)}（JST）</p></body></html>`;
-
+    const html = renderPage({ st: await loadState(env), now: Date.now(), notice: url.searchParams.get("r") });
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
   },
 };
