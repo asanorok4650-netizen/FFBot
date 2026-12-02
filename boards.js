@@ -18,6 +18,7 @@ export const IMGS = [
   "https://cdn.jsdelivr.net/gh/asanorok4650-netizen/images@main/1.png",
   "https://cdn.jsdelivr.net/gh/asanorok4650-netizen/images@main/IMG_0102.png",
   "https://cdn.jsdelivr.net/gh/asanorok4650-netizen/images@main/IMG_0235.jpeg",
+  "https://cdn.jsdelivr.net/gh/asanorok4650-netizen/images@main/IMG_0907.gif",
 ];
 
 // 監視するチャンネル(ボードごとの指定がなければ環境変数のCHANNEL_ID)
