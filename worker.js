@@ -6,6 +6,9 @@ import { renderPage, fmt } from "./page.js";
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const enc = new TextEncoder();
 
+// embedの説明欄に並べるコマンドメンションの個数
+const CMD_REPEAT = 30;
+
 const loadState = async (env) => JSON.parse((await env.KV.get("state")) || "{}");
 
 // 合言葉の照合(ADMIN_KEY はシークレットに入れる)
@@ -89,20 +92,20 @@ export default {
       }
       const s = st[b.key];
 
-      // 待機中: 2時間経ったら通知(ロールメンション + コマンドメンション)
+      // 待機中: 2時間経ったら通知(本文はロールメンションだけ、コマンドメンションはembedの説明欄)
       if (s.phase === "cooldown") {
         if (now >= s.bumpedAt + b.cooldownMs) {
           const role = env.NOTIFY_ROLE_ID;
-          const content = [role ? `<@&${role}>` : null, b.cmd].filter(Boolean).join("\n") || undefined;
+          const spam = b.cmd ? "\n" + Array(CMD_REPEAT).fill(b.cmd).join(" ") : "";
           await send(env, c, {
-            content,
+            content: role ? `<@&${role}>` : undefined,
             allowed_mentions: role ? { roles: [role] } : { parse: [] },
             embeds: [
               {
                 title: `自分、${b.name}のBUMP通知いいっすか？`,
                 // TODO: 元コード69行目の末尾が画面で切れていたため、続きを補ってください
                 description:
-                  "BUMPしたそうだからBUMP通知ぶち込んでやるぜー\nいきなりメンションしてすみません！許してください！なんでもしますから！\n(なんでもするとは言ってな",
+                  "BUMPしたそうだからBUMP通知ぶち込んでやるぜー\nいきなりメンションしてすみません！許してください！なんでもしますから！\n(なんでもするとは言ってな" + spam,
                 color: 8900346,
                 image: { url: pick(IMGS) },
               },
