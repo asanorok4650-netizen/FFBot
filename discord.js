@@ -10,9 +10,12 @@ export const dc = (env, path, init = {}) =>
 export const send = (env, ch, body) =>
   dc(env, `/channels/${ch}/messages`, { method: "POST", body: JSON.stringify(body) });
 
-// content と embed の title/description をまとめた判定用テキスト
-export const textOf = (m) =>
-  [m.content, ...(m.embeds || []).flatMap((e) => [e.title, e.description])].join("\n");
+// 判定用テキスト。content / embed(title, description, fields, footerなど全部) / components(Components V2を含む)
+// をJSON文字列にしてまるごと検索する。ボードごとの形式の違いを気にしないで済む
+export const textOf = (m) => JSON.stringify([m.content, m.embeds, m.components]);
+
+// スラッシュコマンドを実行した人(bumpした人)。見つからなければ null
+export const bumperOf = (m) => (m.interaction_metadata ?? m.interaction)?.user ?? null;
 
 // 新しい順に最大 pages*100 件まで遡って取得する
 export async function fetchHistory(env, channelId, pages = 3) {
