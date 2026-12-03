@@ -4,6 +4,7 @@
 //
 // 構成: 機能ごとにトップレベルのコマンド(カテゴリ)を作り、その下にサブコマンドを置く
 //   /bump setup | status | disable | backfill
+//   /ticket panel | config | edit
 //   (多機能化するときは /xxx を追加して commands 配列に足す)
 import { BOARDS } from "../boards.js";
 
@@ -50,7 +51,52 @@ const bump = {
   ],
 };
 
-const commands = [bump];
+// ---- /ticket カテゴリ ----
+const ticket = {
+  ...base,
+  name: "ticket",
+  description: "チケット(お問い合わせ)機能の設定",
+  options: [
+    {
+      type: 1,
+      name: "panel",
+      description: "チケット作成パネルを送信します",
+      options: [{ type: 7, name: "channel", description: "パネルを送るチャンネル", required: true, channel_types: [0, 5] }],
+    },
+    {
+      type: 1,
+      name: "config",
+      description: "設定を変更します(何も指定しなければ現在の設定を表示)",
+      options: [
+        { type: 7, name: "category", description: "チケットを作るカテゴリ", required: false, channel_types: [4] },
+        { type: 7, name: "log", description: "閉じたときにログを送るチャンネル", required: false, channel_types: [0, 5] },
+        { type: 8, name: "staff", description: "チケットを見られる対応ロール", required: false },
+        { type: 4, name: "cooldown", description: "起票のクールタイム(分、0でなし)", required: false, min_value: 0, max_value: 1440 },
+        { type: 4, name: "max_open", description: "1人が同時に開けるチケット数", required: false, min_value: 1, max_value: 5 },
+        { type: 5, name: "file", description: "起票フォームに画像添付欄をつける", required: false },
+      ],
+    },
+    {
+      type: 1,
+      name: "edit",
+      description: "パネルやフォームの文章・embedを編集します",
+      options: [
+        {
+          type: 3,
+          name: "target",
+          description: "編集する対象",
+          required: true,
+          choices: [
+            { name: "パネル(embed・ボタン)", value: "panel" },
+            { name: "起票フォーム・チケット内の文面", value: "form" },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+const commands = [bump, ticket];
 
 const r = await fetch(`https://discord.com/api/v10/applications/${DISCORD_APP_ID}/commands`, {
   method: "PUT",
