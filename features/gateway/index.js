@@ -62,7 +62,7 @@ async function check(env) {
       const why = w?.status === 401 ? "401: GATEWAY_SECRETがRenderとWorkerで一致していません" : w?.status ? `HTTP ${w.status}` : (w?.error ?? "不明");
       lines.push(`Render → Worker: ${ng} ${why}（WORKER_URLとGATEWAY_SECRETを確認）`);
     }
-    if (ms > 15_000) lines.push("※ Renderがスリープから復帰したようです。pingsetup(Cron)が効いているか、数分後にもう一度実行してください。");
+    if (ms > 15_000) lines.push("※ Renderがスリープから復帰したようです。毎分Cronのpingが効いているか、数分後にもう一度実行して確認してください。");
   } catch (e) {
     const why = e.name === "TimeoutError" ? "25秒以内に応答がありません。Renderがスリープ中かもしれません（起動中の可能性あり、1〜2分後にもう一度）" : e.message;
     lines.push(`Worker → Render: ${ng} ${why}`);
