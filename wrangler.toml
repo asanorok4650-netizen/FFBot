@@ -18,4 +18,4 @@ id = "0ebe5fd7df72474cbd5785075bccd44c"
 binding = "DB"
 database_name = "ffbot"
 # TODO: wrangler d1 list(またはダッシュボード)で表示される ffbot の database_id に置き換える
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "65f9f7cc-752d-4369-ab76-166f7795107c"
