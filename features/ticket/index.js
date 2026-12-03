@@ -1,7 +1,7 @@
 // /ticket カテゴリ: パネルのボタン → モーダル → 専用チャンネル。閉じるとログ(と添付ファイル)をログチャンネルに送ってから削除する
 // 機能の入口。worker.js は features/index.js の一覧からここを呼ぶ(prefix で始まる custom_id のボタン・モーダルもここへ)
 // KV: ticket:cfg:<guild> = 設定 / ticket:cd:<guild>:<user> = クールタイム終了時刻(TTL付き)
-//     ticket:open:<guild>:<user>:<channel> = 開いているチケット(同時に開ける数の制限用)
+//     ticket:open:<guild>:<user> = 開いているチケットのチャンネルIDの配列(JSON。同時に開ける数の制限用。KV.list を使わずに済むよう1キーにまとめている)
 //     ticket:lock:<guild>:<user> = 起票処理中の目印(連打・同時送信の対策。60秒で自動消滅)
 //     ticket:closing:<channel> = 閉じる処理中の目印(連打対策。60秒で自動消滅)
 import { dc, send, fetchHistory } from "../../lib/discord.js";
@@ -37,7 +37,7 @@ const CLEARABLE = { category: "categoryId", log: "logChannelId", staff: "staffRo
 
 const cfgKey = (gid) => `ticket:cfg:${gid}`;
 const cdKey = (gid, uid) => `ticket:cd:${gid}:${uid}`;
-const openPrefix = (gid, uid) => `ticket:open:${gid}:${uid}:`;
+const openKey = (gid, uid) => `ticket:open:${gid}:${uid}`;
 const lockKey = (gid, uid) => `ticket:lock:${gid}:${uid}`;
 const closingKey = (chId) => `ticket:closing:${chId}`;
 
@@ -46,6 +46,19 @@ async function loadTc(env, gid) {
   return { ...DEFAULTS, ...s, panel: { ...DEFAULTS.panel, ...s.panel }, form: { ...DEFAULTS.form, ...s.form } };
 }
 const saveTc = (env, gid, cfg) => env.KV.put(cfgKey(gid), JSON.stringify(cfg));
+
+// 開いているチケットのチャンネルID一覧(その人の分)
+async function loadOpen(env, gid, uid) {
+  try {
+    const a = JSON.parse((await env.KV.get(openKey(gid, uid))) || "[]");
+    return Array.isArray(a) ? a : [];
+  } catch {
+    return [];
+  }
+}
+// 空になったらキーごと消す
+const saveOpen = (env, gid, uid, ids) =>
+  ids.length ? env.KV.put(openKey(gid, uid), JSON.stringify(ids)) : env.KV.delete(openKey(gid, uid));
 
 const str = (v) => String(v ?? "").trim();
 const colorOf = (s) => {
@@ -229,27 +242,22 @@ async function onEdit(i, env, id) {
 }
 
 // クールタイムと同時数の確認。問題があれば本人に見せる文章を返す
-// (Discordの3秒制限があるので、KVとAPIの問い合わせは並列で行う)
+// 普段(上限に届いていないとき)はKVの読み取り2回だけで、Discord APIは呼ばない。
+// 上限に届いたときだけ、手動で消されたチャンネルが残っていないかを確かめて掃除する
 async function checkLimits(env, cfg, gid, uid) {
-  const [cdRaw, { keys }] = await Promise.all([
+  const [cdRaw, open] = await Promise.all([
     cfg.cooldownMin > 0 ? env.KV.get(cdKey(gid, uid)) : null,
-    env.KV.list({ prefix: openPrefix(gid, uid) }),
+    loadOpen(env, gid, uid),
   ]);
   const until = Number(cdRaw);
   if (cfg.cooldownMin > 0 && until > Date.now()) return `クールタイム中です。あと約${Math.ceil((until - Date.now()) / 60000)}分お待ちください。`;
 
-  // 手動で消されたチャンネルが残っていても詰まらないよう、存在を確かめる
-  const alive = await Promise.all(
-    keys.map(async (k) => {
-      const r = await dc(env, `/channels/${k.name.split(":").pop()}`);
-      if (r.status === 404) {
-        await env.KV.delete(k.name);
-        return false;
-      }
-      return true;
-    })
-  );
-  if (alive.filter(Boolean).length >= cfg.maxOpen) return `同時に開けるチケットは${cfg.maxOpen}件までです。いま開いているチケットを先に閉じてください。`;
+  if (open.length < cfg.maxOpen) return null;
+
+  const checks = await Promise.all(open.map((chId) => dc(env, `/channels/${chId}`)));
+  const alive = open.filter((_, n) => checks[n].status !== 404);
+  if (alive.length !== open.length) await saveOpen(env, gid, uid, alive);
+  if (alive.length >= cfg.maxOpen) return `同時に開けるチケットは${cfg.maxOpen}件までです。いま開いているチケットを先に閉じてください。`;
   return null;
 }
 
@@ -413,7 +421,9 @@ async function buildTicket(i, env) {
       if (!sent.ok) await send(env, ch.id, { content: files.map((f) => f.url).join("\n") });
     }
 
-    await env.KV.put(`${openPrefix(gid, uid)}${ch.id}`, "1");
+    // 開いているチケットの一覧に追加する(ここまでの確認で最新を読んでいるが、念のため読み直す)
+    const open = await loadOpen(env, gid, uid);
+    await saveOpen(env, gid, uid, [...open.filter((x) => x !== ch.id), ch.id]);
     if (cfg.cooldownMin > 0) {
       await env.KV.put(cdKey(gid, uid), String(Date.now() + cfg.cooldownMin * 60000), { expirationTtl: Math.max(60, cfg.cooldownMin * 60) });
     }
@@ -518,5 +528,6 @@ async function closeTicket(i, env, cfg, ownerId) {
   if (!d.ok && d.status !== 404) {
     return patchOriginal(i, `ログは保存しましたが、チャンネルを削除できませんでした(${d.status})。botに「チャンネルの管理」権限があるか確認してください。権限を直してからもう一度閉じるか、手動で削除してください。`);
   }
-  await env.KV.delete(`${openPrefix(i.guild_id, ownerId)}${chId}`);
+  const open = await loadOpen(env, i.guild_id, ownerId);
+  if (open.includes(chId)) await saveOpen(env, i.guild_id, ownerId, open.filter((x) => x !== chId));
 }
