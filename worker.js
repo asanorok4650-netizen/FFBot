@@ -1,4 +1,4 @@
-// FFBot Worker: cron毎分1本 + Discord Interactions。機能は features/ にあり、ここは振り分けだけをする
+// FFBot Worker: cron毎分1本 + Discord Interactions + Gateway(Render)からのイベント受け口。機能は features/ にあり、ここは振り分けだけをする
 import { features } from "./features/index.js";
 import { verifySignature, json, reply } from "./lib/interactions.js";
 import { renderLanding } from "./lib/page.js";
@@ -7,12 +7,42 @@ const byCommand = (name) => features.find((f) => f.command.name === name);
 const byCustomId = (id) => features.find((f) => f.prefix && id.startsWith(f.prefix));
 
 export default {
-  async scheduled(_, env) {
+  async scheduled(event, env, ctx) {
+    // Render無料枠のスリープ防止: 5分ごとにGatewayの /health を叩く
+    if (env.GATEWAY_HEALTH_URL && new Date(event.scheduledTime).getUTCMinutes() % 5 === 0) {
+      ctx.waitUntil(fetch(env.GATEWAY_HEALTH_URL, { signal: AbortSignal.timeout(30000) }).catch(() => {}));
+    }
     for (const f of features) await f.scheduled?.(env);
   },
 
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
+
+    // Gateway(Render)からのイベント。共有シークレットで認証する
+    if (req.method === "POST" && url.pathname === "/internal/gateway") {
+      if (!env.GATEWAY_SECRET || req.headers.get("authorization") !== `Bearer ${env.GATEWAY_SECRET}`) {
+        return new Response("unauthorized", { status: 401 });
+      }
+      let event;
+      try {
+        event = await req.json();
+      } catch {
+        return new Response("bad request", { status: 400 });
+      }
+      // 受け取ったらすぐ200を返し、処理は裏で行う(Gateway側を待たせない)
+      ctx.waitUntil(
+        Promise.all(
+          features.map(async (f) => {
+            try {
+              await f.handleGatewayEvent?.(event, env, ctx);
+            } catch (e) {
+              console.error(e);
+            }
+          })
+        )
+      );
+      return new Response("ok");
+    }
 
     // Discord Interactions Endpoint URL には https://<worker>/interactions を登録する
     if (req.method === "POST" && url.pathname === "/interactions") {

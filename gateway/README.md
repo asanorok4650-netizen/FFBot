@@ -1,0 +1,40 @@
+# gateway/ (Render用)
+
+Discord Gatewayに常時接続し、イベントをWorkerへ転送するだけのプロセスです。
+判断・保存・メッセージ送信は、これまでどおりWorker + D1が行います。
+
+## Renderの設定
+
+| 項目 | 値 |
+|---|---|
+| Service Type | Web Service (Free) |
+| Root Directory | **空のまま**(`features/bump/boards.js`を共有するため) |
+| Build Command | `npm install --prefix gateway` |
+| Start Command | `node gateway/index.js` |
+
+環境変数(Render側):
+
+- `DISCORD_TOKEN` … FFBotと同じBotトークン(**リポジトリには絶対に書かない**)
+- `WORKER_URL` … `https://<worker名>.<アカウント>.workers.dev`(末尾スラッシュなし)
+- `GATEWAY_SECRET` … 長いランダム文字列(Worker側と同じ値)
+- `ENABLE_MESSAGE_CONTENT` … `1`(②のbump検知から必要。Developer PortalでMessage Content Intentを有効にしてから)
+
+## Worker側の設定
+
+```
+npx wrangler secret put GATEWAY_SECRET        # Renderと同じ値
+npx wrangler secret put GATEWAY_HEALTH_URL    # https://<renderのURL>/health
+```
+
+`GATEWAY_HEALTH_URL`を設定すると、WorkerのCronが5分ごとにpingしてRenderのスリープを防ぎます。
+
+## 動作確認
+
+1. `https://<renderのURL>/health` を開いて `{"ok":true,"ready":true,...}` が出ること
+2. 掲示板bot(/up や /bump)を使い、Workerのログ(`wrangler tail`)に `/internal/gateway` へのリクエストが来ること
+   (②を実装するまでは、受け取って捨てるだけです)
+
+## 今後
+
+- ② bump検知のリアルタイム化: `features/bump/` に `handleGatewayEvent` を実装
+- ③ 活動カウント: `index.js` のrawハンドラに追加
