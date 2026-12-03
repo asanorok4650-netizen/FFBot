@@ -1,7 +1,8 @@
 // bump検知のリアルタイム化: Gateway(Render)から転送された掲示板botのメッセージを受けて、すぐに感謝メッセージを送り、待機に入る
 // 判定ルールは cron(notify.js の tick)と同じ。cronは取りこぼし用のバックアップとして残している
+// 「最初に処理したのはどちらか」は store.js の claimBump(D1)が原子的に決めるので、CREATE/UPDATEの同時到着やcronとの競合でも感謝は1回だけ
 import { send, textOf } from "../../lib/discord.js";
-import { loadCfg, loadState, updateGuildState, boardsOf } from "./store.js";
+import { loadCfg, ensureRow, claimBump, boardsOf } from "./store.js";
 import { thanksBody } from "./notify.js";
 
 // スノーフレークIDから作成時刻(ms)を計算する(timestampが無いときの保険)
@@ -20,19 +21,10 @@ export async function handleGatewayEvent(event, env) {
 
   const t = Date.parse(event.timestamp) || snowflakeMs(event.message_id);
 
-  // 同じメッセージの編集イベントが何度来ても、KVを書かずに終わらせる
-  const cur = (await loadState(env))[gid]?.[b.key];
-  if (cur && (cur.phase === "cooldown" || t <= (cur.lastSeen ?? 0))) return;
-
-  // 先に状態を待機にして保存する(cronが同じbumpを二重に処理しないように、送信より前)
-  let first = false;
-  await updateGuildState(env, gid, (gs) => {
-    const s = (gs[b.key] ??= { phase: "watching", lastSeen: 0 });
-    if (s.phase === "cooldown" || t <= (s.lastSeen ?? 0)) return;
-    Object.assign(s, { phase: "cooldown", bumpedAt: t, lastSeen: t });
-    first = true;
-  });
-  if (!first) return;
+  // 行がなければ作ってから(lastSeen=0: いま起きたbumpなので拾ってよい)、監視中→待機を取りにいく。
+  // 同じbumpの編集イベントや、すでにcronが処理したbumpは取れずに終わる
+  await ensureRow(env, gid, b.key, 0);
+  if (!(await claimBump(env, gid, b.key, t))) return;
 
   // 感謝メッセージは失敗しても、待機(2時間後の通知)のほうが大事なのでこのまま進む
   const r = await send(env, event.channel_id, thanksBody(b, event.interaction_user_id));

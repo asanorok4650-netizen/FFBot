@@ -1,34 +1,68 @@
-// KV の構造
-//   "cfg"   = { [guildId]: { channelId, roleId, boards? } }   ← /bump setup などで書き換わる設定
-//   "state" = { [guildId]: { [boardKey]: { phase, lastSeen, bumpedAt? } } }   ← cronが書き換える状態
-// 設定と状態を別キーにしているのは、cronと/bump setupが同時に動いても互いの書き込みを潰さないため
+// 保存先
+//   KV  "cfg"        = { [guildId]: { channelId, roleId, boards? } }   ← /bump setup などで書き換わる設定(書き込みが少ないのでKVのまま)
+//   D1  bump_state   = サーバー×ボードごとの1行 { phase, last_seen, bumped_at }   ← bump検知・通知の状態(schema.sql)
+// 状態をD1に置くのは、Gateway・cron・backfillが同時に動いても「最初の1回」を原子的に決めるため。
+// KVは読み書きが原子的でなく結果整合なので、1回のbumpに感謝メッセージが2回送られることがあった。
 import { BOARDS } from "./boards.js";
 
-const load = async (env, key) => JSON.parse((await env.KV.get(key)) || "{}");
+const loadJson = async (env, key) => JSON.parse((await env.KV.get(key)) || "{}");
 
-export const loadCfg = (env) => load(env, "cfg");
-export const loadState = (env) => load(env, "state");
+export const loadCfg = (env) => loadJson(env, "cfg");
 export const saveCfg = (env, v) => env.KV.put("cfg", JSON.stringify(v));
-export const saveState = (env, v) => env.KV.put("state", JSON.stringify(v));
 
-// state は1キーにまとめているので、読み込んでから時間があくと他の書き込みを潰してしまう。
-// 保存の直前に読み直して、自分が変えた部分だけを重ねる。
-// patch: { [guildId]: そのサーバーの状態 | null(削除) }
-export async function patchState(env, patch) {
-  const st = await loadState(env);
-  for (const [gid, gs] of Object.entries(patch)) {
-    if (gs === null) delete st[gid];
-    else st[gid] = gs;
-  }
-  await saveState(env, st);
+const toState = (r) => ({ phase: r.phase, lastSeen: r.last_seen, bumpedAt: r.bumped_at ?? undefined });
+
+// 全サーバー分の状態 { [guildId]: { [boardKey]: { phase, lastSeen, bumpedAt? } } }
+export async function loadState(env) {
+  const { results } = await env.DB.prepare("SELECT guild_id, board, phase, last_seen, bumped_at FROM bump_state").all();
+  const st = {};
+  for (const r of results) (st[r.guild_id] ??= {})[r.board] = toState(r);
+  return st;
 }
 
-// 1サーバー分の状態を最新の state から読み直して、fn で書き換えて保存する
-export async function updateGuildState(env, gid, fn) {
-  const st = await loadState(env);
-  fn((st[gid] ??= {}));
-  await saveState(env, st);
+// 1サーバー分の状態 { [boardKey]: { phase, lastSeen, bumpedAt? } }
+export async function loadGuildState(env, gid) {
+  const { results } = await env.DB.prepare("SELECT board, phase, last_seen, bumped_at FROM bump_state WHERE guild_id = ?").bind(gid).all();
+  return Object.fromEntries(results.map((r) => [r.board, toState(r)]));
 }
+
+// 行がなければ作る(あれば何もしない)。lastSeen は「この時刻より後のbumpだけ拾う」基準
+export const ensureRow = (env, gid, board, lastSeen) =>
+  env.DB.prepare("INSERT OR IGNORE INTO bump_state (guild_id, board, phase, last_seen) VALUES (?, ?, 'watching', ?)")
+    .bind(gid, board, lastSeen)
+    .run();
+
+// 「監視中 → 待機」を原子的に行う。行を更新できた(=そのbumpを最初に処理した)ときだけ true。
+// 同じbumpをGateway(CREATE/UPDATE)とcronが同時に処理しても、true になるのは1回だけ
+export async function claimBump(env, gid, board, t) {
+  const r = await env.DB.prepare(
+    "UPDATE bump_state SET phase = 'cooldown', bumped_at = ?1, last_seen = ?1 WHERE guild_id = ?2 AND board = ?3 AND phase = 'watching' AND last_seen < ?1"
+  )
+    .bind(t, gid, board)
+    .run();
+  return r.meta.changes === 1;
+}
+
+// 待機 → 監視中。同じbump(bumpedAt)の待機のときだけ戻す(新しいbumpの待機を潰さない)
+export const finishCooldown = (env, gid, board, bumpedAt) =>
+  env.DB.prepare("UPDATE bump_state SET phase = 'watching' WHERE guild_id = ? AND board = ? AND phase = 'cooldown' AND bumped_at = ?")
+    .bind(gid, board, bumpedAt)
+    .run();
+
+// backfill用: 過去のbump時刻 t で待機を予約する。すでに同じかより新しいbumpで予約済みなら何もせず false
+export async function scheduleCooldown(env, gid, board, t) {
+  const r = await env.DB.prepare(
+    `INSERT INTO bump_state (guild_id, board, phase, last_seen, bumped_at) VALUES (?1, ?2, 'cooldown', ?3, ?3)
+     ON CONFLICT (guild_id, board) DO UPDATE SET phase = 'cooldown', bumped_at = excluded.bumped_at, last_seen = MAX(last_seen, excluded.last_seen)
+     WHERE NOT (phase = 'cooldown' AND bumped_at >= excluded.bumped_at)`
+  )
+    .bind(gid, board, t)
+    .run();
+  return r.meta.changes > 0;
+}
+
+// サーバーの状態を全部消す(/bump disable、設定が消えたサーバーの掃除)
+export const deleteGuild = (env, gid) => env.DB.prepare("DELETE FROM bump_state WHERE guild_id = ?").bind(gid).run();
 
 // そのサーバーで有効なボード(boards 未指定なら全部)
 export const boardsOf = (c) => {
