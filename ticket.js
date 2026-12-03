@@ -17,7 +17,7 @@ const DEFAULTS = {
   cooldownMin: 5,
   maxOpen: 1,
   useFile: true,
-  panel: { title: "チケット", description: "下のボタンからチケットを作成できるゾ\n無駄なチケット作成はやめてくれよ...(絶望)", color: "#5865F2", button: "チケットを作る", image: "" },
+  panel: { title: "おらチケット開けっ、チケット開けんだよホラ", description: "下のボタンからチケットを作成できるゾ\n無駄なチケット作成はやめてくれよ...(絶望)", color: "#5865F2", button: "チケットを作る", image: "" },
   form: {
     modalTitle: "チケットを作成",
     subjectLabel: "件名",
