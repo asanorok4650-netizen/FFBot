@@ -1,13 +1,14 @@
-// bump通知Worker: cron毎分1本で、設定済みの全サーバー・複数の掲示板botをまとめて処理する
-import { runCron } from "./notify.js";
-import { handleCommand } from "./commands.js";
-import { handleTicketCommand, handleTicketInteraction } from "./ticket.js";
-import { verifySignature, json, reply } from "./interactions.js";
-import { renderLanding } from "./page.js";
+// FFBot Worker: cron毎分1本 + Discord Interactions。機能は features/ にあり、ここは振り分けだけをする
+import { features } from "./features/index.js";
+import { verifySignature, json, reply } from "./lib/interactions.js";
+import { renderLanding } from "./lib/page.js";
+
+const byCommand = (name) => features.find((f) => f.command.name === name);
+const byCustomId = (id) => features.find((f) => f.prefix && id.startsWith(f.prefix));
 
 export default {
   async scheduled(_, env) {
-    await runCron(env);
+    for (const f of features) await f.scheduled?.(env);
   },
 
   async fetch(req, env, ctx) {
@@ -25,9 +26,11 @@ export default {
       if (i.type === 2 || i.type === 3 || i.type === 5) {
         try {
           if (i.type === 2) {
-            return i.data.name === "ticket" ? await handleTicketCommand(i, env, ctx) : await handleCommand(i, env, ctx);
+            const f = byCommand(i.data.name);
+            return f ? await f.handleCommand(i, env, ctx) : reply("未対応のコマンドです。");
           }
-          return await handleTicketInteraction(i, env, ctx);
+          const f = byCustomId(i.data.custom_id ?? "");
+          return f?.handleComponent ? await f.handleComponent(i, env, ctx) : reply("未対応の操作です。");
         } catch (e) {
           console.error(e);
           return reply(`エラーが発生しました（${e.message}）`);

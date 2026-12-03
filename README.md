@@ -21,6 +21,20 @@
 
 botには「チャンネルの管理」「チャンネルを見る」「メッセージを送信」「埋め込みリンク」「ファイルを添付」「メッセージ履歴を読む」権限が必要(管理者権限なら不要)。
 
+## ファイル構成
+
+```
+worker.js                 振り分けだけ(コマンド名・custom_id の先頭で機能を選ぶ)
+lib/                      共通部品(Discord API・署名検証・コマンドの共通設定・案内ページ)
+features/
+  index.js                機能の一覧(新しい機能はここに1行足す)
+  bump/                   /bump(入口 index.js、コマンド定義 command.js、検知・通知 notify.js、KV store.js、掲示板 boards.js)
+  ticket/                 /ticket(入口 index.js、コマンド定義 command.js)
+scripts/register-commands.mjs   各機能の command を集めて登録
+```
+
+新しい機能を作るときは `features/<名前>/` に `command` / `handleCommand`(必要なら `prefix` / `handleComponent` / `scheduled`)を export して、`features/index.js` に足す。
+
 ## 環境変数(Cloudflare ダッシュボード)
 
 - `DISCORD_TOKEN` (シークレット) botトークン
