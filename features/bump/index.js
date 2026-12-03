@@ -1,4 +1,4 @@
-// /bump カテゴリ: bump検知・通知(/bump setup status disable backfill)と、毎分のcron
+// /bump カテゴリ: bump検知・通知(/bump setup status disable backfill)と、毎分のcron、Gatewayからのリアルタイム検知
 // 機能の入口。worker.js は features/index.js の一覧からここを呼ぶ
 import { BOARDS } from "./boards.js";
 import { dc } from "../../lib/discord.js";
@@ -8,6 +8,7 @@ import { loadCfg, saveCfg, loadState, updateGuildState, boardsOf } from "./store
 import { backfill, runCron } from "./notify.js";
 
 export { command } from "./command.js";
+export { handleGatewayEvent } from "./realtime.js";
 
 // cron(毎分)で呼ばれる
 export const scheduled = (env) => runCron(env);

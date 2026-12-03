@@ -9,8 +9,16 @@ const pick = (a) => a[Math.floor(Math.random() * a.length)];
 // embedの説明欄に並べるコマンドメンションの個数
 const CMD_REPEAT = 30;
 
-// 通知の送信に失敗し続けたとき、予定時刻からこの時間たったら諦めて監視に戻る(毎分再試行する)
+// 通知の送信に失敗し続けたとき、予定時刻からこの時間たったら誦めて監視に戻る(毎分再試行する)
 const GIVE_UP_MS = 30 * 60_000;
+
+// 感謝メッセージ(bumpした人をメンション表示。通知は飛ばさない)。cronとGateway(realtime.js)で共通
+export const thanksBody = (b, userId) => ({
+  content: userId
+    ? `<@${userId}> さん、${b.name}のBUMPありがとナス！\n空気盛り上がってるか〜？\n(バッチェ盛り上がってますよ〜)`
+    : `${b.name} のBUMPありがとナス！`,
+  allowed_mentions: { parse: [] },
+});
 
 // 見つからなかったときの原因調査用メモ
 const diagnose = (b, msgs) => {
@@ -113,7 +121,7 @@ async function tick(env, gid, c, gs, now, budget) {
             dirty = true;
           } else if (now >= due + GIVE_UP_MS) {
             // 権限不足・チャンネル削除などが直らないサーバーで、毎分リクエストを使い続けないようにする
-            console.error(`guild ${gid} board ${b.key}: 通知の送信に失敗し続けたので諦めます (Discord API ${r.status})`);
+            console.error(`guild ${gid} board ${b.key}: 通知の送信に失敗し続けたので誦めます (Discord API ${r.status})`);
             s.phase = "watching";
             dirty = true;
           } else {
@@ -133,12 +141,19 @@ async function tick(env, gid, c, gs, now, budget) {
       );
       if (hit) {
         const t = Date.parse(hit.timestamp);
+
+        // Gateway(realtime.js)がすでに同じbumpを処理していたら、感謝メッセージを二重に送らない。
+        // 手元の state はこの分の開始時点のものなので、送る前に最新を読み直す
+        budget.left--;
+        const fresh = (await loadState(env))[gid]?.[b.key];
+        if (fresh && (fresh.phase === "cooldown" || t <= (fresh.lastSeen ?? 0))) {
+          Object.assign(s, fresh); // 保存時に、Gatewayが書いた状態を古いコピーで潰さない
+          continue;
+        }
+
         const u = bumperOf(hit);
         budget.left--;
-        const r = await send(env, c.channelId, {
-          content: u ? `<@${u.id}> さん、${b.name}のBUMPありがとナス！\n空気盛り上がってるか〜？\n(バッチェ盛り上がってますよ〜)` : `${b.name} のBUMPありがとナス！`,
-          allowed_mentions: { parse: [] },
-        });
+        const r = await send(env, c.channelId, thanksBody(b, u?.id));
         // 感謝メッセージは失敗しても、2時間後の通知のほうが大事なので待機に入る
         if (!r.ok) console.warn(`guild ${gid} board ${b.key}: 感謝メッセージの送信に失敗 (Discord API ${r.status})`);
         Object.assign(s, { phase: "cooldown", bumpedAt: t, lastSeen: t });
