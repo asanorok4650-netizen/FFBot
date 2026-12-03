@@ -1,10 +1,10 @@
 // /bump カテゴリ: bump検知・通知(/bump setup status disable backfill)と、毎分のcron、Gatewayからのリアルタイム検知
 // 機能の入口。worker.js は features/index.js の一覧からここを呼ぶ
 import { BOARDS } from "./boards.js";
-import { dc } from "../../lib/discord.js";
 import { fmt } from "../../lib/page.js";
+import { dc } from "../../lib/discord.js";
 import { json, reply, canManage } from "../../lib/interactions.js";
-import { loadCfg, saveCfg, loadState, updateGuildState, boardsOf } from "./store.js";
+import { loadCfg, saveCfg, loadGuildState, deleteGuild, boardsOf } from "./store.js";
 import { backfill, runCron } from "./notify.js";
 
 export { command } from "./command.js";
@@ -66,7 +66,7 @@ async function status(env, gid) {
   const c = (await loadCfg(env))[gid];
   if (!c) return reply("まだ設定されていません。/bump setup で通知チャンネルを設定してください。");
 
-  const gs = (await loadState(env))[gid] ?? {};
+  const gs = await loadGuildState(env, gid);
   const now = Date.now();
   const rows = boardsOf(c).map((b) => {
     const s = gs[b.key];
@@ -86,6 +86,7 @@ async function disable(env, gid) {
   if (!cfg[gid]) return reply("すでに停止しています。");
   delete cfg[gid];
   await saveCfg(env, cfg);
+  await deleteGuild(env, gid);
   return reply("bump通知を停止して、設定を削除しました。再開するときは /bump setup を使ってください。");
 }
 
@@ -101,18 +102,9 @@ function startBackfill(i, env, ctx, gid) {
         if (!c) {
           msg = "先に /bump setup で通知チャンネルを設定してください。";
         } else {
-          // 履歴取得に数秒かかるので、cronと同時に state を書き換えても潰さないよう、
-          // 手元のコピーで調べて、変わったボードだけを保存直前の最新の state に反映する
-          const before = (await loadState(env))[gid] ?? {};
-          const gs = structuredClone(before);
+          // 状態の書き換えは D1 の条件付きUPDATE/UPSERT なので、cronやGatewayと同時でも互いを潰さない
           const keys = board === "all" ? BOARDS.map((b) => b.key) : [board];
-          const { lines, dirty } = await backfill(env, c, gs, keys);
-          if (dirty) {
-            const changed = keys.filter((k) => JSON.stringify(gs[k]) !== JSON.stringify(before[k]));
-            await updateGuildState(env, gid, (cur) => {
-              for (const k of changed) cur[k] = gs[k];
-            });
-          }
+          const { lines } = await backfill(env, gid, c, keys);
           msg = lines.join("\n") || "対象のボードがありません。";
         }
       } catch (e) {

@@ -1,15 +1,16 @@
 // bump検知・通知のロジック。c はサーバーごとの設定 { channelId, roleId, boards? }
+// 状態の読み書きは store.js(D1)。「監視中→待機」は claimBump で原子的に取り、取れた側だけが感謝メッセージを送る
 import { IMGS } from "./boards.js";
 import { dc, send, textOf, bumperOf, fetchHistory } from "../../lib/discord.js";
 import { fmt } from "../../lib/page.js";
-import { loadCfg, loadState, patchState, boardsOf } from "./store.js";
+import { loadCfg, loadState, ensureRow, claimBump, finishCooldown, scheduleCooldown, deleteGuild, boardsOf } from "./store.js";
 
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
 // embedの説明欄に並べるコマンドメンションの個数
 const CMD_REPEAT = 30;
 
-// 通知の送信に失敗し続けたとき、予定時刻からこの時間たったら誦めて監視に戻る(毎分再試行する)
+// 通知の送信に失敗し続けたとき、予定時刻からこの時間たったら諦めて監視に戻る(毎分再試行する)
 const GIVE_UP_MS = 30 * 60_000;
 
 // 感謝メッセージ(bumpした人をメンション表示。通知は飛ばさない)。cronとGateway(realtime.js)で共通
@@ -30,17 +31,16 @@ const diagnose = (b, msgs) => {
   return `${b.name}: 直近${msgs.length}件中このbotの投稿は${mine.length}件あるが、キーワード「${b.keyword}」を含みません。最新(${fmt(Date.parse(m.timestamp))}): ${textOf(m).slice(0, 150)}`;
 };
 
-// 過去ログから直近のbumpを探して、通知を予約する(gs はそのサーバーの状態)
-export async function backfill(env, c, gs, keys) {
+// 過去ログから直近のbumpを探して、通知を予約する
+export async function backfill(env, gid, c, keys) {
   const lines = [];
   const now = Date.now();
-  let dirty = false;
 
   let msgs;
   try {
     msgs = await fetchHistory(env, c.channelId, 3);
   } catch (e) {
-    return { lines: [`取得に失敗しました（${e.message}）。botにチャンネルを見る・メッセージ履歴を読む権限があるか確認してください`], dirty };
+    return { lines: [`取得に失敗しました（${e.message}）。botにチャンネルを見る・メッセージ履歴を読む権限があるか確認してください`] };
   }
 
   for (const b of boardsOf(c).filter((x) => keys.includes(x.key))) {
@@ -50,13 +50,11 @@ export async function backfill(env, c, gs, keys) {
       continue;
     }
     const t = Date.parse(hit.timestamp);
-    const s = (gs[b.key] ??= { phase: "watching", lastSeen: now });
-    if (s.phase === "cooldown" && s.bumpedAt >= t) {
+    // すでに同じかより新しいbumpで予約済みなら false(何も書き換えない)
+    if (!(await scheduleCooldown(env, gid, b.key, t))) {
       lines.push(`${b.name}: すでに予約済みです`);
       continue;
     }
-    Object.assign(s, { phase: "cooldown", bumpedAt: t, lastSeen: Math.max(s.lastSeen ?? 0, t) });
-    dirty = true;
     const at = t + b.cooldownMs;
     lines.push(
       at > now
@@ -64,19 +62,18 @@ export async function backfill(env, c, gs, keys) {
         : `${b.name}: ${fmt(t)} のbumpを検知。通知時刻を過ぎているので、次のcronですぐ通知されます`
     );
   }
-  return { lines, dirty };
+  return { lines };
 }
 
-// 1サーバー分の処理。状態が変わったら true
+// 1サーバー分の処理。gs はそのサーバーの状態(cron開始時点のD1のスナップショット)
 async function tick(env, gid, c, gs, now, budget) {
   const boards = boardsOf(c);
-  let dirty = false;
 
   // 初回は現在時刻を lastSeen にして、過去のbumpを拾わないようにする
   for (const b of boards) {
     if (!gs[b.key]) {
+      await ensureRow(env, gid, b.key, now);
       gs[b.key] = { phase: "watching", lastSeen: now };
-      dirty = true;
     }
   }
 
@@ -117,15 +114,15 @@ async function tick(env, gid, c, gs, now, budget) {
             ],
           });
           if (r.ok) {
+            await finishCooldown(env, gid, b.key, s.bumpedAt);
             s.phase = "watching";
-            dirty = true;
           } else if (now >= due + GIVE_UP_MS) {
             // 権限不足・チャンネル削除などが直らないサーバーで、毎分リクエストを使い続けないようにする
-            console.error(`guild ${gid} board ${b.key}: 通知の送信に失敗し続けたので誦めます (Discord API ${r.status})`);
+            console.error(`guild ${gid} board ${b.key}: 通知の送信に失敗し続けたので諦めます (Discord API ${r.status})`);
+            await finishCooldown(env, gid, b.key, s.bumpedAt);
             s.phase = "watching";
-            dirty = true;
           } else {
-            // cooldown のままにして、次のcronで再試行する(KVには書かない)
+            // cooldown のままにして、次のcronで再試行する(D1には書かない)
             console.warn(`guild ${gid} board ${b.key}: 通知の送信に失敗 (Discord API ${r.status})。次のcronで再試行します`);
           }
         }
@@ -142,14 +139,8 @@ async function tick(env, gid, c, gs, now, budget) {
       if (hit) {
         const t = Date.parse(hit.timestamp);
 
-        // Gateway(realtime.js)がすでに同じbumpを処理していたら、感謝メッセージを二重に送らない。
-        // 手元の state はこの分の開始時点のものなので、送る前に最新を読み直す
-        budget.left--;
-        const fresh = (await loadState(env))[gid]?.[b.key];
-        if (fresh && (fresh.phase === "cooldown" || t <= (fresh.lastSeen ?? 0))) {
-          Object.assign(s, fresh); // 保存時に、Gatewayが書いた状態を古いコピーで潰さない
-          continue;
-        }
+        // Gateway(realtime.js)がすでに同じbumpを処理していたら取れないので、感謝メッセージを二重に送らない
+        if (!(await claimBump(env, gid, b.key, t))) continue;
 
         const u = bumperOf(hit);
         budget.left--;
@@ -157,30 +148,26 @@ async function tick(env, gid, c, gs, now, budget) {
         // 感謝メッセージは失敗しても、2時間後の通知のほうが大事なので待機に入る
         if (!r.ok) console.warn(`guild ${gid} board ${b.key}: 感謝メッセージの送信に失敗 (Discord API ${r.status})`);
         Object.assign(s, { phase: "cooldown", bumpedAt: t, lastSeen: t });
-        dirty = true;
       }
     } catch (e) {
       console.error(`guild ${gid} board ${b.key}: ${e.message}`);
     }
   }
-  return dirty;
 }
 
 // cron: 設定済みの全サーバーを順に処理する
-// Workers 無料枠はサブリクエスト(fetch+KV)が1回50件までなので、budget で打ち切る。
-// 毎分の開始位置をずらして、打ち切られたサーバーも次の分で処理されるようにする(KV書き込みなし)。
+// Workers 無料枠のサブリクエスト上限(1回50件)に収まるよう、Discord APIの呼び出しは budget で打ち切る。
+// 毎分の開始位置をずらして、打ち切られたサーバーも次の分で処理されるようにする。
 export async function runCron(env) {
   const now = Date.now();
   const cfg = await loadCfg(env);
   const st = await loadState(env);
-  // 今回の処理で変わったサーバーだけ保存する。値が null なら状態の削除
-  const touched = {};
 
   // 設定が消えたサーバーの状態を掃除
   for (const g of Object.keys(st)) {
     if (!cfg[g]) {
       delete st[g];
-      touched[g] = null;
+      await deleteGuild(env, g).catch((e) => console.error(`guild ${g}: ${e.message}`));
     }
   }
 
@@ -192,12 +179,9 @@ export async function runCron(env) {
     const gid = ids[(start + k) % ids.length];
     try {
       const gs = (st[gid] ??= {});
-      if (await tick(env, gid, cfg[gid], gs, now, budget)) touched[gid] = gs;
+      await tick(env, gid, cfg[gid], gs, now, budget);
     } catch (e) {
       console.error(`guild ${gid}: ${e.message}`);
     }
   }
-
-  // 変わったサーバー分だけ、最新の state に重ねて保存する(/bump backfill と同時でも互いを潰さない)
-  if (Object.keys(touched).length) await patchState(env, touched);
 }

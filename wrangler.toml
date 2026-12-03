@@ -12,3 +12,10 @@ crons = ["* * * * *"]
 binding = "KV"
 # TODO: ダッシュボードの Storage & Databases > KV で、使っているnamespaceのIDに置き換える
 id = "0ebe5fd7df72474cbd5785075bccd44c"
+
+# bump状態の保存先。先に schema.sql を d1 execute で流しておく
+[[d1_databases]]
+binding = "DB"
+database_name = "ffbot"
+# TODO: wrangler d1 list(またはダッシュボード)で表示される ffbot の database_id に置き換える
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
