@@ -1,4 +1,5 @@
-// スラッシュコマンドの処理(/setup /status /disable /backfill)
+// スラッシュコマンドの処理(/bump setup /bump status /bump disable /bump backfill)
+// 機能ごとにトップレベルのコマンド(カテゴリ)を分け、その下にサブコマンドを置く
 import { BOARDS } from "./boards.js";
 import { dc } from "./discord.js";
 import { fmt } from "./page.js";
@@ -6,14 +7,26 @@ import { json, reply, canManage } from "./interactions.js";
 import { loadCfg, saveCfg, loadState, updateGuildState, boardsOf } from "./store.js";
 import { backfill } from "./notify.js";
 
-const opt = (i, name) => i.data.options?.find((o) => o.name === name)?.value;
+// サブコマンド(type 1)の中のオプションを取り出す
+const subOf = (i) => i.data.options?.find((o) => o.type === 1);
+const opt = (i, name) => subOf(i)?.options?.find((o) => o.name === name)?.value;
 
 export async function handleCommand(i, env, ctx) {
   if (!i.guild_id) return reply("サーバーの中で使ってください。");
   if (!canManage(i)) return reply("このコマンドには「サーバーの管理」権限が必要です。");
 
-  const gid = i.guild_id;
   switch (i.data.name) {
+    case "bump":
+      return handleBump(i, env, ctx);
+    default:
+      return reply("未対応のコマンドです。");
+  }
+}
+
+// /bump カテゴリ
+async function handleBump(i, env, ctx) {
+  const gid = i.guild_id;
+  switch (subOf(i)?.name) {
     case "setup":
       return setup(i, env, gid);
     case "status":
@@ -42,7 +55,7 @@ async function setup(i, env, gid) {
     "設定しました。",
     `通知チャンネル: <#${channelId}>`,
     `メンションロール: ${roleId ? `<@&${roleId}>` : "なし"}`,
-    "次のcron(1分以内)から監視を始めます。過去のbumpから予約したいときは /backfill を使ってください。",
+    "次のcron(1分以内)から監視を始めます。過去のbumpから予約したいときは /bump backfill を使ってください。",
   ];
   if (!probe.ok) {
     lines.push("⚠️ このチャンネルのメッセージを読めませんでした。botに「チャンネルを見る」「メッセージ履歴を読む」「メッセージを送信」権限があるか確認してください。");
@@ -55,7 +68,7 @@ async function setup(i, env, gid) {
 
 async function status(env, gid) {
   const c = (await loadCfg(env))[gid];
-  if (!c) return reply("まだ設定されていません。/setup で通知チャンネルを設定してください。");
+  if (!c) return reply("まだ設定されていません。/bump setup で通知チャンネルを設定してください。");
 
   const gs = (await loadState(env))[gid] ?? {};
   const now = Date.now();
@@ -77,7 +90,7 @@ async function disable(env, gid) {
   if (!cfg[gid]) return reply("すでに停止しています。");
   delete cfg[gid];
   await saveCfg(env, cfg);
-  return reply("bump通知を停止して、設定を削除しました。再開するときは /setup を使ってください。");
+  return reply("bump通知を停止して、設定を削除しました。再開するときは /bump setup を使ってください。");
 }
 
 // 履歴取得に時間がかかるので、先に「考え中」を返して、あとから本文を書き換える
@@ -90,7 +103,7 @@ function startBackfill(i, env, ctx, gid) {
       try {
         const c = (await loadCfg(env))[gid];
         if (!c) {
-          msg = "先に /setup で通知チャンネルを設定してください。";
+          msg = "先に /bump setup で通知チャンネルを設定してください。";
         } else {
           // 履歴取得に数秒かかるので、cronと同時に state を書き換えても潰さないよう、
           // 手元のコピーで調べて、変わったボードだけを保存直前の最新の state に反映する

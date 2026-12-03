@@ -4,10 +4,12 @@
 
 ## コマンド(要「サーバーの管理」権限)
 
-- `/setup channel role` 通知チャンネルとメンションロールを設定(roleは省略可)
-- `/status` 現在の設定と次の通知予定
-- `/disable` 停止して設定を削除
-- `/backfill [board]` 過去のbumpを探して通知を予約
+### /bump カテゴリ
+
+- `/bump setup channel role` 通知チャンネルとメンションロールを設定(roleは省略可)
+- `/bump status` 現在の設定と次の通知予定
+- `/bump disable` 停止して設定を削除
+- `/bump backfill [board]` 過去のbumpを探して通知を予約
 
 ## 環境変数(Cloudflare ダッシュボード)
 
@@ -21,4 +23,4 @@
 1. 上の環境変数を設定してデプロイ
 2. Discord Developer Portal の Interactions Endpoint URL に `https://<worker>/interactions` を登録
 3. `DISCORD_TOKEN=... DISCORD_APP_ID=... npm run register` でコマンドを登録(コマンドを変えたときだけ)
-4. Worker のトップページ(`/`)にある招待リンクでサーバーに追加して、`/setup` を実行
+4. Worker のトップページ(`/`)にある招待リンクでサーバーに追加して、`/bump setup` を実行
