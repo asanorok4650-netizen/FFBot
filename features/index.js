@@ -6,7 +6,9 @@
 //   handleComponent     (任意) ボタン・モーダルの処理 (i, env, ctx)
 //   scheduled           (任意) 毎分のcronで呼ばれる処理 (env)
 //   handleGatewayEvent  (任意) Gateway(Render)から転送されたイベントの処理 (event, env, ctx)
+//                       event.type は MESSAGE_CREATE / MESSAGE_UPDATE / PING(疎通確認用。無視してよい)
 import * as bump from "./bump/index.js";
 import * as ticket from "./ticket/index.js";
+import * as gateway from "./gateway/index.js";
 
-export const features = [bump, ticket];
+export const features = [bump, ticket, gateway];
