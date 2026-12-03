@@ -70,8 +70,10 @@ client.on("raw", (p) => {
     message_id: d.id,
     author_id: d.author.id,
     interaction_user_id: d.interaction_metadata?.user?.id ?? d.interaction?.user?.id ?? null,
+    // Workerの textOf() と同じで、content / embeds / components(Components V2を含む)をすべて渡す
     content: d.content ?? "",
     embeds: d.embeds ?? [],
+    components: d.components ?? [],
     timestamp: d.timestamp,
   });
   // ③の活動カウントは、ここに追加する(本文は読まず、サーバーID・ユーザーIDだけを数える)
@@ -82,11 +84,35 @@ client.on("shardDisconnect", (e, id) => console.warn(`shard ${id} 切断 code=${
 client.on("error", (e) => console.error("client error:", e));
 
 // ---- /health: Cloudflare Cronからのpingでスリープを防ぐ。状態確認にも使う ----
+// /health?deep=1 は、Render → Worker(シークレット認証)も試して結果を返す(/gateway check コマンド用)
+let lastDeep = { at: 0, result: null };
+async function pingWorker() {
+  if (lastDeep.result && Date.now() - lastDeep.at < 5000) return lastDeep.result; // 連打対策
+  const t = Date.now();
+  let result;
+  try {
+    const res = await fetch(`${WORKER_URL}/internal/gateway`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${GATEWAY_SECRET}` },
+      body: JSON.stringify({ type: "PING" }),
+      signal: AbortSignal.timeout(8000),
+    });
+    result = { ok: res.ok, status: res.status, ms: Date.now() - t };
+  } catch (e) {
+    result = { ok: false, error: e.name === "TimeoutError" ? "応答なし(タイムアウト)" : e.message, ms: Date.now() - t };
+  }
+  lastDeep = { at: Date.now(), result };
+  return result;
+}
+
 http
-  .createServer((req, res) => {
-    if (req.url === "/health") {
+  .createServer(async (req, res) => {
+    const u = new URL(req.url, "http://localhost");
+    if (u.pathname === "/health") {
+      const body = { ok: true, ready: client.isReady(), uptimeSec: Math.round(process.uptime()), wsPing: client.ws.ping };
+      if (u.searchParams.get("deep") === "1") body.worker = await pingWorker();
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true, ready: client.isReady(), uptimeSec: Math.round(process.uptime()), wsPing: client.ws.ping }));
+      res.end(JSON.stringify(body));
       return;
     }
     res.writeHead(404).end();
