@@ -74,6 +74,17 @@ const ticket = {
         { type: 4, name: "cooldown", description: "起票のクールタイム(分、0でなし)", required: false, min_value: 0, max_value: 1440 },
         { type: 4, name: "max_open", description: "1人が同時に開けるチケット数", required: false, min_value: 1, max_value: 5 },
         { type: 5, name: "file", description: "起票フォームに画像添付欄をつける", required: false },
+        {
+          type: 3,
+          name: "clear",
+          description: "設定を解除して未設定に戻します",
+          required: false,
+          choices: [
+            { name: "カテゴリ", value: "category" },
+            { name: "ログチャンネル", value: "log" },
+            { name: "対応ロール", value: "staff" },
+          ],
+        },
       ],
     },
     {
