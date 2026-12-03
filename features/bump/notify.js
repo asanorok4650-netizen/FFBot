@@ -13,6 +13,11 @@ const CMD_REPEAT = 30;
 // 通知の送信に失敗し続けたとき、予定時刻からこの時間たったら諦めて監視に戻る(毎分再試行する)
 const GIVE_UP_MS = 30 * 60_000;
 
+// cronでのメッセージ取得(ポーリング)は、Gatewayの取りこぼしを拾うための予備。サーバーごとにずらして、この分おきに1回だけ行う。
+// 通知時刻はメッセージの時刻から計算するので、検知が遅れても通知はずれない(感謝メッセージが遅れるだけ)。
+// 環境変数 POLL_EVERY_MIN で変えられる(1 にすると毎分に戻る)
+const DEFAULT_POLL_EVERY_MIN = 10;
+
 // 感謝メッセージ(bumpした人をメンション表示。通知は飛ばさない)。cronとGateway(realtime.js)で共通
 export const thanksBody = (b, userId) => ({
   content: userId
@@ -66,7 +71,8 @@ export async function backfill(env, gid, c, keys) {
 }
 
 // 1サーバー分の処理。gs はそのサーバーの状態(cron開始時点のD1のスナップショット)
-async function tick(env, gid, c, gs, now, budget) {
+// poll が true の分だけ、チャンネルのメッセージを取得してbumpを探す(通知の送信は毎分判定する)
+async function tick(env, gid, c, gs, now, budget, poll) {
   const boards = boardsOf(c);
 
   // 初回は現在時刻を lastSeen にして、過去のbumpを拾わないようにする
@@ -77,12 +83,12 @@ async function tick(env, gid, c, gs, now, budget) {
     }
   }
 
-  // 監視中のボードがあるときだけ、チャンネルのメッセージを1回取得
+  // 監視中のボードがあり、このサーバーの取得の番のときだけ、チャンネルのメッセージを1回取得
   let msgs = [];
-  if (boards.some((b) => gs[b.key].phase === "watching")) {
+  if (poll && boards.some((b) => gs[b.key].phase === "watching")) {
     budget.left--;
     try {
-      const r = await dc(env, `/channels/${c.channelId}/messages?limit=20`);
+      const r = await dc(env, `/channels/${c.channelId}/messages?limit=100`);
       if (r.ok) msgs = await r.json();
       else console.warn(`guild ${gid} channel ${c.channelId}: Discord API ${r.status}`);
     } catch (e) {
@@ -155,7 +161,12 @@ async function tick(env, gid, c, gs, now, budget) {
   }
 }
 
+// サーバーIDから決まる数字(取得の番をずらすのに使う)。同じサーバーは毎回同じ番になる
+const slotOf = (gid, n) => [...gid].reduce((a, ch) => a + ch.charCodeAt(0), 0) % n;
+
 // cron: 設定済みの全サーバーを順に処理する
+// bumpの検知は主にGateway(Render)が行う。cronのメッセージ取得は予備で、サーバーごとに POLL_EVERY_MIN 分に1回だけ。
+// 待機中のサーバーの通知は、毎分判定する(Discord APIを使うのは通知を送るときだけ)。
 // Workers 無料枠のサブリクエスト上限(1回50件)に収まるよう、Discord APIの呼び出しは budget で打ち切る。
 // 毎分の開始位置をずらして、打ち切られたサーバーも次の分で処理されるようにする。
 export async function runCron(env) {
@@ -174,12 +185,15 @@ export async function runCron(env) {
   const ids = Object.keys(cfg);
   const budget = { left: Number(env.SUBREQUEST_BUDGET) || 35 };
   const start = ids.length ? Math.floor(now / 60_000) % ids.length : 0;
+  const every = Math.max(1, Math.floor(Number(env.POLL_EVERY_MIN)) || DEFAULT_POLL_EVERY_MIN);
+  const minute = Math.floor(now / 60_000);
 
   for (let k = 0; k < ids.length && budget.left > 0; k++) {
     const gid = ids[(start + k) % ids.length];
     try {
       const gs = (st[gid] ??= {});
-      await tick(env, gid, cfg[gid], gs, now, budget);
+      const poll = (minute + slotOf(gid, every)) % every === 0;
+      await tick(env, gid, cfg[gid], gs, now, budget, poll);
     } catch (e) {
       console.error(`guild ${gid}: ${e.message}`);
     }

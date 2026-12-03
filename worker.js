@@ -6,6 +6,9 @@ import { renderLanding } from "./lib/page.js";
 const byCommand = (name) => features.find((f) => f.command.name === name);
 const byCustomId = (id) => features.find((f) => f.prefix && id.startsWith(f.prefix));
 
+// Gateway(Render)からのリクエストか(共有シークレットで認証する)
+const fromGateway = (req, env) => Boolean(env.GATEWAY_SECRET) && req.headers.get("authorization") === `Bearer ${env.GATEWAY_SECRET}`;
+
 export default {
   async scheduled(event, env, ctx) {
     // Render無料枠のスリープ防止: 5分ごとにGatewayの /health を叩く
@@ -18,11 +21,20 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
 
-    // Gateway(Render)からのイベント。共有シークレットで認証する
-    if (req.method === "POST" && url.pathname === "/internal/gateway") {
-      if (!env.GATEWAY_SECRET || req.headers.get("authorization") !== `Bearer ${env.GATEWAY_SECRET}`) {
-        return new Response("unauthorized", { status: 401 });
+    // Gateway(Render)が転送前の絞り込みに使う一覧。機能ごとに { [コマンド名]: 一覧 } で返す
+    // (一覧を持っていない機能は含めない。Gateway側は、取れていない間は絞らず全部転送する)
+    if (req.method === "GET" && url.pathname === "/internal/targets") {
+      if (!fromGateway(req, env)) return new Response("unauthorized", { status: 401 });
+      const out = {};
+      for (const f of features) {
+        if (f.gatewayTargets) out[f.command.name] = await f.gatewayTargets(env);
       }
+      return Response.json(out);
+    }
+
+    // Gateway(Render)からのイベント
+    if (req.method === "POST" && url.pathname === "/internal/gateway") {
+      if (!fromGateway(req, env)) return new Response("unauthorized", { status: 401 });
       let event;
       try {
         event = await req.json();

@@ -5,6 +5,7 @@
 import http from "node:http";
 import { Client, GatewayIntentBits, Options } from "discord.js";
 import { BOARDS } from "../features/bump/boards.js"; // bump botのIDはWorker側と共通
+import { textOf } from "../lib/discord.js"; // 判定用テキスト(Worker側と同じ)
 
 const {
   DISCORD_TOKEN,
@@ -21,7 +22,7 @@ for (const [k, v] of Object.entries({ DISCORD_TOKEN, WORKER_URL, GATEWAY_SECRET 
   }
 }
 
-const WATCH_BOT_IDS = new Set(BOARDS.map((b) => b.botId));
+const BOARD_BY_BOT = new Map(BOARDS.map((b) => [b.botId, b]));
 
 const intents = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages];
 if (ENABLE_MESSAGE_CONTENT === "1") intents.push(GatewayIntentBits.MessageContent);
@@ -38,6 +39,7 @@ const client = new Client({
 });
 
 // ---- Workerへの転送(失敗しても再試行。それでも駄目ならWorker側のcronが拾う) ----
+// 成功したら true を返す
 async function send(event) {
   const delays = [0, 500, 1500];
   for (const wait of delays) {
@@ -49,21 +51,75 @@ async function send(event) {
         body: JSON.stringify(event),
         signal: AbortSignal.timeout(8000),
       });
-      if (res.ok) return;
+      if (res.ok) return true;
       console.error(`Worker応答 ${res.status} (${event.type} ${event.message_id})`);
     } catch (e) {
       console.error(`Worker送信失敗 (${event.type} ${event.message_id}):`, e.message);
     }
   }
+  return false;
 }
 
-// ---- ① 掲示板botのメッセージ(作成・編集)だけ転送する ----
+// ---- 転送先の一覧(設定済みのサーバー・通知チャンネル・対象のbot) ----
+// Workerの /internal/targets から取る。まだ取れていない間(null)は絞らず全部転送する(取りこぼさないため)
+// 設定を変えた直後に一覧が古くて弾いてしまわないよう、弾く前に(60秒に1回まで)取り直して判定し直す
+const REFRESH_MS = 5 * 60_000;
+const MISS_REFRESH_MS = 60_000;
+let targets = null; // { [guildId]: { channelId, botIds } }
+let lastRefresh = 0;
+let refreshing = null;
+
+function refreshTargets() {
+  if (refreshing) return refreshing;
+  refreshing = (async () => {
+    try {
+      const res = await fetch(`${WORKER_URL}/internal/targets`, {
+        headers: { authorization: `Bearer ${GATEWAY_SECRET}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) targets = (await res.json()).bump ?? {};
+      else console.error(`targets応答 ${res.status}`);
+    } catch (e) {
+      console.error("targets取得失敗:", e.message);
+    } finally {
+      lastRefresh = Date.now();
+      refreshing = null;
+    }
+  })();
+  return refreshing;
+}
+
+const isTarget = (d) => {
+  const t = targets?.[d.guild_id];
+  return Boolean(t) && t.channelId === d.channel_id && t.botIds.includes(d.author.id);
+};
+
+// 同じメッセージを何度も転送しない(CREATEのあとのUPDATEなど)。Worker側の二重処理防止(D1)とは別の、リクエスト節約用
+const DEDUPE_MS = 10 * 60_000;
+const forwarded = new Map(); // message_id → 有効期限(ms)
+
+// ---- ① 掲示板botのbump結果だけ転送する ----
 // rawパケットを使うので、キャッシュやパーシャルの扱いに左右されない
-client.on("raw", (p) => {
+client.on("raw", async (p) => {
   if (p.t !== "MESSAGE_CREATE" && p.t !== "MESSAGE_UPDATE") return;
   const d = p.d;
-  if (!d?.guild_id || !WATCH_BOT_IDS.has(d.author?.id)) return;
-  send({
+  const board = BOARD_BY_BOT.get(d?.author?.id);
+  if (!d?.guild_id || !board) return;
+
+  // 「考え中」などの途中経過や、クールダウン・エラーの返事は、キーワードを含まないので転送しない
+  if (!textOf(d).includes(board.keyword)) return;
+
+  // 設定済みのサーバー・チャンネル以外は転送しない
+  if (targets && !isTarget(d)) {
+    if (Date.now() - lastRefresh > MISS_REFRESH_MS) await refreshTargets();
+    if (targets && !isTarget(d)) return;
+  }
+
+  const now = Date.now();
+  if ((forwarded.get(d.id) ?? 0) > now) return;
+  forwarded.set(d.id, now + DEDUPE_MS);
+
+  const ok = await send({
     type: p.t,
     guild_id: d.guild_id,
     channel_id: d.channel_id,
@@ -76,7 +132,9 @@ client.on("raw", (p) => {
     components: d.components ?? [],
     timestamp: d.timestamp,
   });
-  // ③の活動カウントは、ここに追加する(本文は読まず、サーバーID・ユーザーIDだけを数える)
+  // 送れなかったときは、あとのイベントで再度送れるようにしておく(それでも駄目ならWorker側のcronが拾う)
+  if (!ok) forwarded.delete(d.id);
+  // ③の活動カウントは、ここに追加する(本文は読まず、サーバーID・ユーザーIDだけを数える。メッセージごとにWorkerへは送らず、メモリで集計してまとめて送る)
 });
 
 client.once("clientReady", (c) => console.log(`Gateway接続: ${c.user.tag} / ${c.guilds.cache.size} servers`));
@@ -118,6 +176,14 @@ http
     res.writeHead(404).end();
   })
   .listen(Number(PORT), () => console.log(`listening :${PORT}`));
+
+// ---- 定期処理: 転送先の一覧の更新と、転送済みメッセージIDの掃除 ----
+refreshTargets();
+setInterval(refreshTargets, REFRESH_MS);
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, exp] of forwarded) if (exp <= now) forwarded.delete(id);
+}, 5 * 60_000);
 
 // ---- 見張り: 接続できない状態が3分続いたら終了して、Renderに再起動してもらう ----
 let notReady = 0;

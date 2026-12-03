@@ -13,6 +13,15 @@ export { handleGatewayEvent } from "./realtime.js";
 // cron(毎分)で呼ばれる
 export const scheduled = (env) => runCron(env);
 
+// Gateway(Render)が転送前の絞り込みに使う一覧: { [サーバーID]: { channelId, botIds } }
+// 設定済みのサーバー・通知チャンネル・有効なボードのbotだけを転送すれば足りる
+export async function gatewayTargets(env) {
+  const cfg = await loadCfg(env);
+  return Object.fromEntries(
+    Object.entries(cfg).map(([gid, c]) => [gid, { channelId: c.channelId, botIds: boardsOf(c).map((b) => b.botId) }])
+  );
+}
+
 // サブコマンド(type 1)の中のオプションを取り出す
 const subOf = (i) => i.data.options?.find((o) => o.type === 1);
 const opt = (i, name) => subOf(i)?.options?.find((o) => o.name === name)?.value;
