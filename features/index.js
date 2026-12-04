@@ -5,10 +5,12 @@
 //   prefix              (任意) ボタン・モーダルの custom_id の先頭
 //   handleComponent     (任意) ボタン・モーダルの処理 (i, env, ctx)
 //   scheduled           (任意) 毎分のcronで呼ばれる処理 (env)
+//   gatewayTargets      (任意) Gateway(Render)が転送前の絞り込みに使う一覧を返す (env)。/internal/targets に { [コマンド名]: 一覧 } で載る
 //   handleGatewayEvent  (任意) Gateway(Render)から転送されたイベントの処理 (event, env, ctx)
-//                       event.type は MESSAGE_CREATE / MESSAGE_UPDATE / PING(疎通確認用。無視してよい)
+//                       event.type は MESSAGE_CREATE / MESSAGE_UPDATE / READY / REACTION_ADD / REACTION_REMOVE / PING(疎通確認用。無視してよい)
 import * as bump from "./bump/index.js";
 import * as ticket from "./ticket/index.js";
 import * as gateway from "./gateway/index.js";
+import * as rr from "./rr/index.js";
 
-export const features = [bump, ticket, gateway];
+export const features = [bump, ticket, gateway, rr];
