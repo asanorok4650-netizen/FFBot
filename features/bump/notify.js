@@ -1,17 +1,20 @@
 // bump検知・通知のロジック。c はサーバーごとの設定 { channelId, roleId, boards? }
-// 状態の読み書きは store.js(D1)。「監視中→待機」は claimBump で原子的に取り、取れた側だけが感謝メッセージを送る
+// 状態の読み書きは store.js(D1)。「監視中→待機」(claimBump)も「待機→通知を送信中」(claimNotify)も原子的に取り、取れた側だけが送る
 import { IMGS } from "./boards.js";
 import { dc, send, textOf, bumperOf, fetchHistory } from "../../lib/discord.js";
 import { fmt } from "../../lib/page.js";
-import { loadCfg, loadState, ensureRow, claimBump, finishCooldown, scheduleCooldown, deleteGuild, boardsOf } from "./store.js";
+import { loadCfg, loadState, ensureRow, claimBump, claimNotify, finishCooldown, scheduleCooldown, deleteGuild, boardsOf } from "./store.js";
 
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
 // embedの説明欄に並べるコマンドメンションの個数
 const CMD_REPEAT = 30;
 
-// 通知の送信に失敗し続けたとき、予定時刻からこの時間たったら諦めて監視に戻る(毎分再試行する)
+// 通知の送信に失敗し続けたとき、予定時刻からこの時間たったら諦めて監視に戻る
 const GIVE_UP_MS = 30 * 60_000;
+
+// 通知の送信権(claimNotify)の有効時間。送信に失敗したとき・送信中に落ちたときは、この時間がたつと次のcronが取り直して再試行する
+const NOTIFY_LEASE_MS = 2 * 60_000;
 
 // cronでのメッセージ取得(ポーリング)は、Gatewayの取りこぼしを拾うための予備。サーバーごとにずらして、この分おきに1回だけ行う。
 // 通知時刻はメッセージの時刻から計算するので、検知が遅れても通知はずれない(感謝メッセージが遅れるだけ)。
@@ -99,10 +102,13 @@ async function tick(env, gid, c, gs, now, budget, poll) {
   for (const b of boards) {
     const s = gs[b.key];
     try {
-      // 待機中: 2時間経ったら通知(本文はロールメンションだけ、コマンドメンションはembedの説明欄)
-      if (s.phase === "cooldown") {
+      // 待機中(送信中を含む): 2時間経ったら通知(本文はロールメンションだけ、コマンドメンションはembedの説明欄)
+      if (s.phase === "cooldown" || s.phase === "notifying") {
         const due = s.bumpedAt + b.cooldownMs;
         if (now >= due) {
+          // 送信権を取る。ほかの呼び出しがすでに送った・送信中のときは取れないので、何もしない
+          if (!(await claimNotify(env, gid, b.key, s.bumpedAt, now, NOTIFY_LEASE_MS))) continue;
+
           const role = c.roleId;
           const spam = b.cmd ? "\n" + Array(CMD_REPEAT).fill(b.cmd).join(" ") : "";
           budget.left--;
@@ -123,13 +129,13 @@ async function tick(env, gid, c, gs, now, budget, poll) {
             await finishCooldown(env, gid, b.key, s.bumpedAt);
             s.phase = "watching";
           } else if (now >= due + GIVE_UP_MS) {
-            // 権限不足・チャンネル削除などが直らないサーバーで、毎分リクエストを使い続けないようにする
+            // 権限不足・チャンネル削除などが直らないサーバーで、リクエストを使い続けないようにする
             console.error(`guild ${gid} board ${b.key}: 通知の送信に失敗し続けたので諦めます (Discord API ${r.status})`);
             await finishCooldown(env, gid, b.key, s.bumpedAt);
             s.phase = "watching";
           } else {
-            // cooldown のままにして、次のcronで再試行する(D1には書かない)
-            console.warn(`guild ${gid} board ${b.key}: 通知の送信に失敗 (Discord API ${r.status})。次のcronで再試行します`);
+            // 送信中のまま置いておく(D1には書かない)。送信権の有効時間が切れたら、次のcronが取り直して再試行する
+            console.warn(`guild ${gid} board ${b.key}: 通知の送信に失敗 (Discord API ${r.status})。しばらくして再試行します`);
           }
         }
         continue;
@@ -166,10 +172,11 @@ const slotOf = (gid, n) => [...gid].reduce((a, ch) => a + ch.charCodeAt(0), 0) %
 
 // cron: 設定済みの全サーバーを順に処理する
 // bumpの検知は主にGateway(Render)が行う。cronのメッセージ取得は予備で、サーバーごとに POLL_EVERY_MIN 分に1回だけ。
+// forcePoll が true のときは、全サーバーの取得を今すぐ行う(Gatewayの起動・再接続時の取りこぼし回収。realtime.js から呼ぶ)
 // 待機中のサーバーの通知は、毎分判定する(Discord APIを使うのは通知を送るときだけ)。
 // Workers 無料枠のサブリクエスト上限(1回50件)に収まるよう、Discord APIの呼び出しは budget で打ち切る。
 // 毎分の開始位置をずらして、打ち切られたサーバーも次の分で処理されるようにする。
-export async function runCron(env) {
+export async function runCron(env, { forcePoll = false } = {}) {
   const now = Date.now();
   const cfg = await loadCfg(env);
   const st = await loadState(env);
@@ -192,7 +199,7 @@ export async function runCron(env) {
     const gid = ids[(start + k) % ids.length];
     try {
       const gs = (st[gid] ??= {});
-      const poll = (minute + slotOf(gid, every)) % every === 0;
+      const poll = forcePoll || (minute + slotOf(gid, every)) % every === 0;
       await tick(env, gid, cfg[gid], gs, now, budget, poll);
     } catch (e) {
       console.error(`guild ${gid}: ${e.message}`);

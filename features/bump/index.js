@@ -79,7 +79,8 @@ async function status(env, gid) {
   const now = Date.now();
   const rows = boardsOf(c).map((b) => {
     const s = gs[b.key];
-    if (s?.phase === "cooldown") {
+    // notifying は通知の送信中(送信に失敗して再試行を待っている場合も含む)
+    if (s?.phase === "cooldown" || s?.phase === "notifying") {
       const at = s.bumpedAt + b.cooldownMs;
       return `${b.name}: ${at > now ? `${fmt(at)} に通知予定` : "まもなく通知"}`;
     }
