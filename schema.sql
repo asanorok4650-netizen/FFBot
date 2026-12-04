@@ -1,6 +1,6 @@
 -- bump状態のテーブル(D1: ffbot)。サーバー×ボードごとに1行
 -- 新規作成: wrangler d1 execute ffbot --remote --file=schema.sql
--- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql)
+-- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql)
 -- phase: watching(bump待ち) / cooldown(通知待ち) / notifying(通知を送信中。claimed_at から2分たつと別の呼び出しが取り直せる)
 -- last_seen: この時刻より後のbumpだけを拾う基準(ms) / bumped_at: 直近のbump時刻(ms) / claimed_at: 通知の送信権を取った時刻(ms)
 CREATE TABLE IF NOT EXISTS bump_state (
@@ -45,4 +45,14 @@ CREATE TABLE IF NOT EXISTS rr_groups (
 CREATE TABLE IF NOT EXISTS rr_lock (
   lock_key TEXT PRIMARY KEY,
   until    INTEGER NOT NULL
+);
+
+-- /channelrole のダッシュボード: メッセージ(本人だけに見える)ごとの選択中の内容。channels / roles はIDのJSON配列、mode は allow / read-only / deny / reset
+-- 1日を過ぎたものは、書き込みのついでに消す
+CREATE TABLE IF NOT EXISTS cr_sessions (
+  message_id TEXT PRIMARY KEY,
+  channels   TEXT NOT NULL DEFAULT '[]',
+  roles      TEXT NOT NULL DEFAULT '[]',
+  mode       TEXT,
+  updated_at INTEGER NOT NULL
 );

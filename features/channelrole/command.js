@@ -16,10 +16,11 @@ export const command = {
   // 管理者寄りのコマンドなので、「チャンネルの管理」(1<<4) + 「ロールの管理」(1<<28) を持つ人だけに表示する(管理者は常に可)
   default_member_permissions: String((1n << 4n) | (1n << 28n)),
   options: [
+    { type: 1, name: "panel", description: "ダッシュボードを開きます(複数のチャンネル・ロールをメニューでまとめて設定)" },
     {
       type: 1,
       name: "set",
-      description: "チャンネルへのロールの権限を設定します",
+      description: "1つのチャンネル×1つのロールの権限を設定します",
       options: [
         channel,
         { type: 8, name: "role", description: "対象のロール(@everyoneも可)", required: true },
