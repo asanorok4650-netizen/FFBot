@@ -1,14 +1,18 @@
 // bump検知のリアルタイム化: Gateway(Render)から転送された掲示板botのメッセージを受けて、すぐに感謝メッセージを送り、待機に入る
-// 判定ルールは cron(notify.js の tick)と同じ。cronは取りこぼし用のバックアップとして残している
+// 判定ルールは cron(notify.js の tick)と同じ。cronは取りこぼしのバックアップとして残している
 // 「最初に処理したのはどちらか」は store.js の claimBump(D1)が原子的に決めるので、CREATE/UPDATEの同時到着やcronとの競合でも感謝は1回だけ
 import { send, textOf } from "../../lib/discord.js";
 import { loadCfg, ensureRow, claimBump, boardsOf } from "./store.js";
-import { thanksBody } from "./notify.js";
+import { thanksBody, runCron } from "./notify.js";
 
 // スノーフレークIDから作成時刻(ms)を計算する(timestampが無いときの保険)
 const snowflakeMs = (id) => Number((BigInt(id) >> 22n) + 1420070400000n);
 
 export async function handleGatewayEvent(event, env) {
+  // Gatewayの起動・再接続(READY): 止まっていた間に起きたbumpを取りこぼしていないか、全サーバー分をすぐ確認する。
+  // cronの予備取得を前倒しするだけで、感謝・通知は claimBump / claimNotify で原子的に取るので、通常のcronと重なっても二重にならない
+  if (event.type === "READY") return runCron(env, { forcePoll: true });
+
   if (event.type !== "MESSAGE_CREATE" && event.type !== "MESSAGE_UPDATE") return;
 
   // 設定済みのサーバーの、通知チャンネルでの投稿だけを対象にする(cronと同じ)
