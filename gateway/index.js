@@ -52,12 +52,23 @@ async function send(event) {
         signal: AbortSignal.timeout(8000),
       });
       if (res.ok) return true;
-      console.error(`Worker応答 ${res.status} (${event.type} ${event.message_id})`);
+      console.error(`Worker応答 ${res.status} (${event.type} ${event.message_id ?? ""})`);
     } catch (e) {
-      console.error(`Worker送信失敗 (${event.type} ${event.message_id}):`, e.message);
+      console.error(`Worker送信失敗 (${event.type} ${event.message_id ?? ""}):`, e.message);
     }
   }
   return false;
+}
+
+// ---- 起動・再接続のたびに、取りこぼしの回収をWorkerに頼む ----
+// Gatewayが落ちていた間(デプロイ・再起動など)のイベントは届かない。復帰したらWorkerに、全サーバー分のbumpを確認してもらう。
+// 起動直後は clientReady と shardReady が続けて来るので、60秒以内の重複は無視する
+let lastCatchup = 0;
+async function requestCatchup(reason) {
+  if (Date.now() - lastCatchup < 60_000) return;
+  lastCatchup = Date.now();
+  console.log(`取りこぼしの回収をWorkerに依頼します (${reason})`);
+  if (!(await send({ type: "READY" }))) console.error("取りこぼしの回収の依頼に失敗しました(Worker側のcronが予備で拾います)");
 }
 
 // ---- 転送先の一覧(設定済みのサーバー・通知チャンネル・対象のbot) ----
@@ -137,7 +148,12 @@ client.on("raw", async (p) => {
   // ③の活動カウントは、ここに追加する(本文は読まず、サーバーID・ユーザーIDだけを数える。メッセージごとにWorkerへは送らず、メモリで集計してまとめて送る)
 });
 
-client.once("clientReady", (c) => console.log(`Gateway接続: ${c.user.tag} / ${c.guilds.cache.size} servers`));
+client.once("clientReady", (c) => {
+  console.log(`Gateway接続: ${c.user.tag} / ${c.guilds.cache.size} servers`);
+  requestCatchup("起動");
+});
+// セッションが切れて作り直されたとき(再起動・長い切断のあと)も、取りこぼしの回収を頼む。続きから再開(resume)できたときは、Discordが取りこぼしを再送するので不要
+client.on("shardReady", (id) => requestCatchup(`shard ${id} 接続`));
 client.on("shardDisconnect", (e, id) => console.warn(`shard ${id} 切断 code=${e.code}`));
 client.on("error", (e) => console.error("client error:", e));
 
