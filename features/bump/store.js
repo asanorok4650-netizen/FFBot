@@ -1,6 +1,6 @@
 // 保存先
 //   KV  "cfg"        = { [guildId]: { channelId, roleId, boards? } }   ← /bump setup などで書き換わる設定(書き込みが少ないのでKVのまま)
-//   D1  bump_state   = サーバー×ボードごとの1行 { phase, last_seen, bumped_at }   ← bump検知・通知の状態(schema.sql)
+//   D1  bump_state   = サーバー×ボードごとの1行 { phase, last_seen, bumped_at, claimed_at }   ← bump検知・通知の状態(schema.sql)
 // 状態をD1に置くのは、Gateway・cron・backfillが同時に動いても「最初の1回」を原子的に決めるため。
 // KVは読み書きが原子的でなく結果整合なので、1回のbumpに感謝メッセージが2回送られることがあった。
 import { BOARDS } from "./boards.js";
@@ -43,18 +43,29 @@ export async function claimBump(env, gid, board, t) {
   return r.meta.changes === 1;
 }
 
-// 待機 → 監視中。同じbump(bumpedAt)の待機のときだけ戻す(新しいbumpの待機を潰さない)
+// 通知の送信権を原子的に取る(待機 → 送信中)。取れた(=自分が送る番)ときだけ true。
+// 送信中のまま呼び出しが落ちても詰まらないよう、取ってから leaseMs たった「送信中」は別の呼び出しが取り直せる
+export async function claimNotify(env, gid, board, bumpedAt, now, leaseMs) {
+  const r = await env.DB.prepare(
+    "UPDATE bump_state SET phase = 'notifying', claimed_at = ?1 WHERE guild_id = ?2 AND board = ?3 AND bumped_at = ?4 AND (phase = 'cooldown' OR (phase = 'notifying' AND claimed_at < ?1 - ?5))"
+  )
+    .bind(now, gid, board, bumpedAt, leaseMs)
+    .run();
+  return r.meta.changes === 1;
+}
+
+// 待機・送信中 → 監視中。同じbump(bumpedAt)のときだけ戻す(新しいbumpの待機を潰さない)
 export const finishCooldown = (env, gid, board, bumpedAt) =>
-  env.DB.prepare("UPDATE bump_state SET phase = 'watching' WHERE guild_id = ? AND board = ? AND phase = 'cooldown' AND bumped_at = ?")
+  env.DB.prepare("UPDATE bump_state SET phase = 'watching' WHERE guild_id = ? AND board = ? AND phase IN ('cooldown', 'notifying') AND bumped_at = ?")
     .bind(gid, board, bumpedAt)
     .run();
 
-// backfill用: 過去のbump時刻 t で待機を予約する。すでに同じかより新しいbumpで予約済みなら何もせず false
+// backfill用: 過去のbump時刻 t で待機を予約する。すでに同じかより新しいbumpで予約済み(送信中を含む)なら何もせず false
 export async function scheduleCooldown(env, gid, board, t) {
   const r = await env.DB.prepare(
     `INSERT INTO bump_state (guild_id, board, phase, last_seen, bumped_at) VALUES (?1, ?2, 'cooldown', ?3, ?3)
      ON CONFLICT (guild_id, board) DO UPDATE SET phase = 'cooldown', bumped_at = excluded.bumped_at, last_seen = MAX(last_seen, excluded.last_seen)
-     WHERE NOT (phase = 'cooldown' AND bumped_at >= excluded.bumped_at)`
+     WHERE NOT (phase IN ('cooldown', 'notifying') AND bumped_at >= excluded.bumped_at)`
   )
     .bind(gid, board, t)
     .run();
