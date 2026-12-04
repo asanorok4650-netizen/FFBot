@@ -1,6 +1,6 @@
 -- bump状態のテーブル(D1: ffbot)。サーバー×ボードごとに1行
 -- 新規作成: wrangler d1 execute ffbot --remote --file=schema.sql
--- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(今回は 001-claimed-at.sql)
+-- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql)
 -- phase: watching(bump待ち) / cooldown(通知待ち) / notifying(通知を送信中。claimed_at から2分たつと別の呼び出しが取り直せる)
 -- last_seen: この時刻より後のbumpだけを拾う基準(ms) / bumped_at: 直近のbump時刻(ms) / claimed_at: 通知の送信権を取った時刻(ms)
 CREATE TABLE IF NOT EXISTS bump_state (
@@ -11,4 +11,38 @@ CREATE TABLE IF NOT EXISTS bump_state (
   bumped_at  INTEGER,
   claimed_at INTEGER,
   PRIMARY KEY (guild_id, board)
+);
+
+-- リアクションロール(/rr)
+-- rr_panels:   リアクションを割り当てたメッセージ(パネル)
+-- rr_bindings: パネル×絵文字ごとの割り当て。add_roles / remove_roles はロールIDのJSON配列(1つのリアクションで複数ロールを付与・削除できる)
+--              emoji_key は絵文字の照合用(通常の絵文字はその文字、カスタム絵文字はID) / emoji_label は表示用(元の入力)
+-- rr_groups:   排他ロールグループ。同じ group_name のロールは、/rr 経由では1つしか持てない(最後に取ったものが残る)
+-- rr_lock:     同じ人のリアクションを1件ずつ順番に処理するための目印(until を過ぎたら無効)
+CREATE TABLE IF NOT EXISTS rr_panels (
+  message_id TEXT PRIMARY KEY,
+  guild_id   TEXT NOT NULL,
+  channel_id TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rr_panels_guild ON rr_panels (guild_id);
+
+CREATE TABLE IF NOT EXISTS rr_bindings (
+  message_id   TEXT NOT NULL,
+  emoji_key    TEXT NOT NULL,
+  emoji_label  TEXT NOT NULL,
+  add_roles    TEXT NOT NULL DEFAULT '[]',
+  remove_roles TEXT NOT NULL DEFAULT '[]',
+  PRIMARY KEY (message_id, emoji_key)
+);
+
+CREATE TABLE IF NOT EXISTS rr_groups (
+  guild_id   TEXT NOT NULL,
+  role_id    TEXT NOT NULL,
+  group_name TEXT NOT NULL,
+  PRIMARY KEY (guild_id, role_id)
+);
+
+CREATE TABLE IF NOT EXISTS rr_lock (
+  lock_key TEXT PRIMARY KEY,
+  until    INTEGER NOT NULL
 );

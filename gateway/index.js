@@ -24,7 +24,8 @@ for (const [k, v] of Object.entries({ DISCORD_TOKEN, WORKER_URL, GATEWAY_SECRET 
 
 const BOARD_BY_BOT = new Map(BOARDS.map((b) => [b.botId, b]));
 
-const intents = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages];
+// GuildMessageReactions: リアクションロール(/rr)のリアクション検知用(特権インテントではない)
+const intents = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMessageReactions];
 if (ENABLE_MESSAGE_CONTENT === "1") intents.push(GatewayIntentBits.MessageContent);
 
 const client = new Client({
@@ -71,12 +72,14 @@ async function requestCatchup(reason) {
   if (!(await send({ type: "READY" }))) console.error("取りこぼしの回収の依頼に失敗しました(Worker側のcronが予備で拾います)");
 }
 
-// ---- 転送先の一覧(設定済みのサーバー・通知チャンネル・対象のbot) ----
+// ---- 転送先の一覧(設定済みのサーバー・通知チャンネル・対象のbot、リアクションロールのメッセージ) ----
 // Workerの /internal/targets から取る。まだ取れていない間(null)は絞らず全部転送する(取りこぼさないため)
 // 設定を変えた直後に一覧が古くて弾いてしまわないよう、弾く前に(60秒に1回まで)取り直して判定し直す
+// /rr の設定を変えたときは、Workerが /refresh を呼んで、すぐに取り直させる
 const REFRESH_MS = 5 * 60_000;
 const MISS_REFRESH_MS = 60_000;
 let targets = null; // { [guildId]: { channelId, botIds } }
+let rrMessages = null; // Set<message_id>: リアクションロールを割り当てたメッセージ
 let lastRefresh = 0;
 let refreshing = null;
 
@@ -88,8 +91,11 @@ function refreshTargets() {
         headers: { authorization: `Bearer ${GATEWAY_SECRET}` },
         signal: AbortSignal.timeout(8000),
       });
-      if (res.ok) targets = (await res.json()).bump ?? {};
-      else console.error(`targets応答 ${res.status}`);
+      if (res.ok) {
+        const body = await res.json();
+        targets = body.bump ?? {};
+        rrMessages = new Set(body.rr?.messageIds ?? []);
+      } else console.error(`targets応答 ${res.status}`);
     } catch (e) {
       console.error("targets取得失敗:", e.message);
     } finally {
@@ -148,6 +154,30 @@ client.on("raw", async (p) => {
   // ③の活動カウントは、ここに追加する(本文は読まず、サーバーID・ユーザーIDだけを数える。メッセージごとにWorkerへは送らず、メモリで集計してまとめて送る)
 });
 
+// ---- リアクションロール(/rr): 割り当てのあるメッセージへのリアクションだけ転送する ----
+// 付与・削除の判断はWorker側。ここはリアクションの付け外しを届けるだけ(botのリアクションは無視する)
+const REACTION_TYPES = { MESSAGE_REACTION_ADD: "REACTION_ADD", MESSAGE_REACTION_REMOVE: "REACTION_REMOVE" };
+client.on("raw", async (p) => {
+  const type = REACTION_TYPES[p.t];
+  if (!type) return;
+  const d = p.d;
+  if (!d?.guild_id || !d.user_id || d.user_id === client.user?.id || d.member?.user?.bot) return;
+
+  if (rrMessages && !rrMessages.has(d.message_id)) {
+    if (Date.now() - lastRefresh > MISS_REFRESH_MS) await refreshTargets();
+    if (rrMessages && !rrMessages.has(d.message_id)) return;
+  }
+
+  await send({
+    type,
+    guild_id: d.guild_id,
+    channel_id: d.channel_id,
+    message_id: d.message_id,
+    user_id: d.user_id,
+    emoji: { id: d.emoji?.id ?? null, name: d.emoji?.name ?? null },
+  });
+});
+
 client.once("clientReady", (c) => {
   console.log(`Gateway接続: ${c.user.tag} / ${c.guilds.cache.size} servers`);
   requestCatchup("起動");
@@ -187,6 +217,16 @@ http
       if (u.searchParams.get("deep") === "1") body.worker = await pingWorker();
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
+      return;
+    }
+    // /rr の設定を変えたWorkerからの合図: 転送先の一覧をすぐに取り直す(シークレット認証)
+    if (u.pathname === "/refresh" && req.method === "POST") {
+      if (req.headers.authorization !== `Bearer ${GATEWAY_SECRET}`) {
+        res.writeHead(401).end();
+        return;
+      }
+      await refreshTargets();
+      res.writeHead(200).end("ok");
       return;
     }
     res.writeHead(404).end();
