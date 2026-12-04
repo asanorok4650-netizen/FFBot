@@ -1,6 +1,6 @@
 -- bump状態のテーブル(D1: ffbot)。サーバー×ボードごとに1行
 -- 新規作成: wrangler d1 execute ffbot --remote --file=schema.sql
--- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql)
+-- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql、004-rr-dashboard.sql)
 -- phase: watching(bump待ち) / cooldown(通知待ち) / notifying(通知を送信中。claimed_at から2分たつと別の呼び出しが取り直せる)
 -- last_seen: この時刻より後のbumpだけを拾う基準(ms) / bumped_at: 直近のbump時刻(ms) / claimed_at: 通知の送信権を取った時刻(ms)
 CREATE TABLE IF NOT EXISTS bump_state (
@@ -14,11 +14,12 @@ CREATE TABLE IF NOT EXISTS bump_state (
 );
 
 -- リアクションロール(/rr)
--- rr_panels:   リアクションを割り当てたメッセージ(パネル)
--- rr_bindings: パネル×絵文字ごとの割り当て。add_roles / remove_roles はロールIDのJSON配列(1つのリアクションで複数ロールを付与・削除できる)
+-- rr_panels:   リアクションロールを割り当てたメッセージ(テーブル名は旧名のまま。中身はメッセージIDごとの登録)
+-- rr_bindings: メッセージ×絵文字ごとの割り当て。add_roles / remove_roles はロールIDのJSON配列(1つのリアクションで複数ロールを付与・削除できる)
 --              emoji_key は絵文字の照合用(通常の絵文字はその文字、カスタム絵文字はID) / emoji_label は表示用(元の入力)
 -- rr_groups:   排他ロールグループ。同じ group_name のロールは、/rr 経由では1つしか持てない(最後に取ったものが残る)
 -- rr_lock:     同じ人のリアクションを1件ずつ順番に処理するための目印(until を過ぎたら無効)
+-- rr_sessions: /rr dashboard の選択中の内容(ダッシュボードのメッセージIDごと。1日を過ぎたら書き込みのついでに消す)
 CREATE TABLE IF NOT EXISTS rr_panels (
   message_id TEXT PRIMARY KEY,
   guild_id   TEXT NOT NULL,
@@ -45,6 +46,20 @@ CREATE TABLE IF NOT EXISTS rr_groups (
 CREATE TABLE IF NOT EXISTS rr_lock (
   lock_key TEXT PRIMARY KEY,
   until    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS rr_sessions (
+  message_id     TEXT PRIMARY KEY,
+  view           TEXT NOT NULL DEFAULT 'main',
+  target         TEXT,
+  target_channel TEXT,
+  emoji_key      TEXT,
+  emoji_label    TEXT,
+  add_roles      TEXT NOT NULL DEFAULT '[]',
+  remove_roles   TEXT NOT NULL DEFAULT '[]',
+  group_name     TEXT,
+  group_roles    TEXT NOT NULL DEFAULT '[]',
+  updated_at     INTEGER NOT NULL
 );
 
 -- /channelrole のダッシュボード: メッセージ(本人だけに見える)ごとの選択中の内容。channels / roles はIDのJSON配列、mode は allow / read-only / deny / reset

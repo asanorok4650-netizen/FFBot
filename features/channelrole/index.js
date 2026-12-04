@@ -1,7 +1,5 @@
 // /channelrole カテゴリ: チャンネルごとに、ロールが「見られる・送信できる(allow)」「見られるが送信できない(read-only)」「見えない(deny)」を設定する
-//   /channelrole panel : チャット上のダッシュボード(セレクトメニュー)で、複数のチャンネル×複数のロールをまとめて設定する
-//   /channelrole set   : 1チャンネル×1ロールをすばやく設定する
-//   /channelrole show  : チャンネルの現在の状態を見る
+//   /channelrole panel : チャット上のダッシュボード(セレクトメニュー)で、複数のチャンネル×複数のロールをまとめて設定・確認する
 // 実体はチャンネルの「権限の上書き」(Discord側が正本)。ダッシュボードの選択中の内容だけ、D1(cr_sessions)に一時保存する
 import { json, reply } from "../../lib/interactions.js";
 import { allowed, applyMode, describeOverwrites, loadChannel, loadFail, LABEL, MEANING, MODE_OPTIONS } from "./core.js";
@@ -64,65 +62,12 @@ function view(st, note = "") {
   return { content: lines.join("\n").slice(0, 1990), allowed_mentions: { parse: [] }, components: components(st) };
 }
 
-// ---------- スラッシュコマンド ----------
-// 3秒を超えそうな処理は、先に「考え中」を返して、あとから本文を書き換える
-function deferred(i, ctx, fn) {
-  ctx.waitUntil(
-    (async () => {
-      let msg;
-      try {
-        msg = await fn();
-      } catch (e) {
-        msg = `失敗しました（${e.message}）`;
-      }
-      await fetch(`${API}/webhooks/${i.application_id}/${i.token}/messages/@original`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: String(msg).slice(0, 1900), allowed_mentions: { parse: [] } }),
-      });
-    })()
-  );
-  return json({ type: 5, data: { flags: 64 } });
-}
-
-export async function handleCommand(i, env, ctx) {
+// ---------- /channelrole panel ----------
+export async function handleCommand(i) {
   if (!i.guild_id) return reply("サーバーの中で使ってください。");
   if (!allowed(i)) return reply("このコマンドには、「チャンネルの管理」と「ロールの管理」の両方(または管理者権限)が必要です。");
-
-  const sub = i.data.options?.[0];
-  const o = Object.fromEntries((sub?.options ?? []).map((x) => [x.name, x.value]));
-  switch (sub?.name) {
-    case "panel":
-      return json({ type: 4, data: { ...view({ channels: [], roles: [], mode: null }), flags: 64 } });
-    case "set":
-      return deferred(i, ctx, () => setOne(i, env, o));
-    case "show":
-      return deferred(i, ctx, () => showOne(i, env, o));
-    default:
-      return reply("未対応のコマンドです。");
-  }
-}
-
-async function setOne(i, env, o) {
-  const { ch, error } = await loadChannel(env, i.guild_id, o.channel);
-  if (!ch) return loadFail(error);
-  const res = await applyMode(i, env, ch, o.role, o.mode);
-  if (!res.ok) return res.error;
-  return [
-    `<#${ch.id}> の <@&${o.role}> を ${LABEL[o.mode]} にしました。`,
-    MEANING[o.mode],
-    ch.type === 4 ? "※ カテゴリの設定は、「カテゴリと同期」しているチャンネルにも反映されます。" : "",
-    res.botNote ? "※ bot自身がこのチャンネルを見られなくならないよう、bot用の閲覧許可も付けました。" : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
-}
-
-async function showOne(i, env, o) {
-  const { ch, error } = await loadChannel(env, i.guild_id, o.channel);
-  if (!ch) return loadFail(error);
-  const lines = describeOverwrites(ch, i.guild_id);
-  return lines.length ? [`<#${ch.id}> のロール別の権限:`, ...lines].join("\n") : `<#${ch.id}> には、このコマンドで設定される権限の上書きはありません。`;
+  if (i.data.options?.[0]?.name !== "panel") return reply("未対応のコマンドです。");
+  return json({ type: 4, data: { ...view({ channels: [], roles: [], mode: null }), flags: 64 } });
 }
 
 // ---------- ダッシュボードの操作(セレクトメニュー・ボタン) ----------
