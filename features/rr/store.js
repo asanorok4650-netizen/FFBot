@@ -1,8 +1,9 @@
 // 保存先(D1: ffbot)。テーブルの定義は schema.sql
-//   rr_panels   = リアクションを割り当てたメッセージ(パネル)
-//   rr_bindings = パネル×絵文字ごとの割り当て { 付与するロール, 外すロール }(ロールIDのJSON配列)
+//   rr_panels   = リアクションロールを割り当てたメッセージ(テーブル名は旧名のまま。メッセージIDごとの登録)
+//   rr_bindings = メッセージ×絵文字ごとの割り当て { 付与するロール, 外すロール }(ロールIDのJSON配列)
 //   rr_groups   = 排他ロールグループ(サーバー内で、ロール1つにつき1グループ)
 //   rr_lock     = 同じ人のリアクションを1件ずつ処理するための目印
+//   rr_sessions = /rr dashboard の選択中の内容(ダッシュボードのメッセージIDごと)
 
 const list = (s) => {
   try {
@@ -14,7 +15,7 @@ const list = (s) => {
 };
 const toBinding = (r) => r && { key: r.emoji_key, label: r.emoji_label, add: list(r.add_roles), remove: list(r.remove_roles) };
 
-// ---- パネル・割り当て ----
+// ---- 登録メッセージ・割り当て ----
 export const getPanel = (env, mid) =>
   env.DB.prepare("SELECT message_id, guild_id, channel_id FROM rr_panels WHERE message_id = ?").bind(mid).first();
 
@@ -51,7 +52,7 @@ export const upsertBinding = (env, mid, b) =>
     .bind(mid, b.key, b.label, JSON.stringify(b.add), JSON.stringify(b.remove))
     .run();
 
-// 割り当てを1つ消す。パネルの割り当てが空になったらパネルの記録も消す
+// 割り当てを1つ消す。メッセージの割り当てが空になったら、メッセージの登録も消す
 export const removeBinding = (env, mid, key) =>
   env.DB.batch([
     env.DB.prepare("DELETE FROM rr_bindings WHERE message_id = ?1 AND emoji_key = ?2").bind(mid, key),
@@ -64,7 +65,7 @@ export const clearPanel = (env, mid) =>
     env.DB.prepare("DELETE FROM rr_panels WHERE message_id = ?").bind(mid),
   ]);
 
-// サーバー内の全パネル [{ messageId, channelId, bindings: [{ key, label, add, remove }] }]
+// サーバー内の登録メッセージ [{ messageId, channelId, bindings: [{ key, label, add, remove }] }]
 export async function panelsOf(env, gid) {
   const { results } = await env.DB.prepare(
     `SELECT p.message_id, p.channel_id, b.emoji_key, b.emoji_label, b.add_roles, b.remove_roles
@@ -88,18 +89,63 @@ export async function groupsOf(env, gid) {
   return new Map(results.map((r) => [r.role_id, r.group_name]));
 }
 
-// ロールをグループに入れる(すでに別のグループなら移動)
-export const setGroup = (env, gid, name, roleIds) =>
-  env.DB.batch(
-    roleIds.map((rid) =>
+// グループのロールを、指定したロールだけにする(別のグループにいたロールはこちらへ移動)。まとめて1回で書き換える
+export const setGroupExact = (env, gid, name, roleIds) =>
+  env.DB.batch([
+    env.DB.prepare("DELETE FROM rr_groups WHERE guild_id = ?1 AND group_name = ?2").bind(gid, name),
+    ...roleIds.map((rid) =>
       env.DB.prepare(
         "INSERT INTO rr_groups (guild_id, role_id, group_name) VALUES (?1, ?2, ?3) ON CONFLICT (guild_id, role_id) DO UPDATE SET group_name = excluded.group_name"
       ).bind(gid, rid, name)
-    )
-  );
+    ),
+  ]);
 
-export const unsetGroup = (env, gid, roleIds) =>
-  env.DB.batch(roleIds.map((rid) => env.DB.prepare("DELETE FROM rr_groups WHERE guild_id = ?1 AND role_id = ?2").bind(gid, rid)));
+export const deleteGroup = (env, gid, name) =>
+  env.DB.prepare("DELETE FROM rr_groups WHERE guild_id = ?1 AND group_name = ?2").bind(gid, name).run();
+
+// ---- ダッシュボードの選択中の内容 ----
+// セレクトメニューの操作では、変えたメニューの値だけが届くので、他の選択はここから復元する
+const DAY = 24 * 60 * 60 * 1000;
+const COLS = {
+  view: "view",
+  target: "target",
+  targetChannel: "target_channel",
+  emojiKey: "emoji_key",
+  emojiLabel: "emoji_label",
+  add: "add_roles",
+  remove: "remove_roles",
+  groupName: "group_name",
+  groupRoles: "group_roles",
+};
+const ARRAYS = new Set(["add", "remove", "groupRoles"]);
+
+export async function getSession(env, mid) {
+  const r = mid ? await env.DB.prepare("SELECT * FROM rr_sessions WHERE message_id = ?").bind(mid).first() : null;
+  return {
+    view: r?.view ?? "main",
+    target: r?.target ?? null,
+    targetChannel: r?.target_channel ?? null,
+    emojiKey: r?.emoji_key ?? null,
+    emojiLabel: r?.emoji_label ?? null,
+    add: list(r?.add_roles),
+    remove: list(r?.remove_roles),
+    groupName: r?.group_name ?? null,
+    groupRoles: list(r?.group_roles),
+  };
+}
+
+// 変えた項目だけを書く(ほぼ同時に別のメニューを操作しても、お互いの選択を消さない)。古い行はついでに消す
+export async function patchSession(env, mid, patch) {
+  const keys = Object.keys(patch).filter((k) => k in COLS);
+  if (!mid || !keys.length) return;
+  const now = Date.now();
+  const cols = keys.map((k) => COLS[k]);
+  const vals = keys.map((k) => (ARRAYS.has(k) ? JSON.stringify(patch[k] ?? []) : (patch[k] ?? null)));
+  const sql =
+    `INSERT INTO rr_sessions (message_id, ${cols.join(", ")}, updated_at) VALUES (?, ${cols.map(() => "?").join(", ")}, ?) ` +
+    `ON CONFLICT (message_id) DO UPDATE SET ${cols.map((c) => `${c} = excluded.${c}`).join(", ")}, updated_at = excluded.updated_at`;
+  await env.DB.batch([env.DB.prepare(sql).bind(mid, ...vals, now), env.DB.prepare("DELETE FROM rr_sessions WHERE updated_at < ?").bind(now - DAY)]);
+}
 
 // ---- 同じ人の処理を1件ずつにする目印 ----
 // 取れた(=自分の番)ときだけ true。取れなければ待って取り直し、それでも駄目なら false。
