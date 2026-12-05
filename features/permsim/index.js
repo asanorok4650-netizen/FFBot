@@ -1,28 +1,48 @@
-// /permsim カテゴリ: 特定のロール・メンバーから、チャンネルがどう見えるかをシミュレーションする(設定は変えない、読むだけ)
+// /permsim カテゴリ: 特定のロール・メンバーから、チャンネルがどう見えるかをシミュレーションし、そのままテンプレートで権限も変えられるパネル
 //   /permsim role role:@ロール [channel]      @everyone + そのロールだけを持つメンバーとして計算
 //   /permsim member member:@メンバー [channel] 実際に持っているロール・個別の上書き・管理者権限・オーナーをすべて反映
 // channel を省略するとサーバー全体の一覧(カテゴリ別・ページ送り)、指定するとそのチャンネルでできる操作の詳細を埋め込みで表示する
-// 状態は持たない: ボタン・メニューの custom_id に「対象の種類・ID・ページ」を入れて、押されるたびに最新の権限で計算し直す
+//
+// パネルの部品(最大5行):
+//   1. 対象のロール・メンバー(切り替えると、表示中の画面のまま計算し直す)
+//   2. 詳細を見るチャンネル
+//   3. テンプレートの適用先(チャンネル・カテゴリを複数)
+//   4. テンプレート(allow / read-only / deny / reset。/channelrole と同じ中身)
+//   5. 適用ボタン + ページ送り(詳細では「一覧に戻る」)
+// テンプレートの適用先は、選択中の対象(ロールなら上書き type 0、メンバーなら type 1)に設定する。
+// カテゴリを選ぶと、Discordのアプリでカテゴリを編集したときと同じく、カテゴリと「同期中」の中のチャンネルにも反映する
+//
+// 対象と表示中の画面は custom_id に入れる。適用先・テンプレートの選択だけは /channelrole のダッシュボードと同じ表(cr_sessions)にメッセージIDで保存する
 import { dc } from "../../lib/discord.js";
 import { json, reply } from "../../lib/interactions.js";
-import { allowed } from "../channelrole/core.js";
+import { allowed, applyMode, LABEL, MEANING, MODE_OPTIONS } from "../channelrole/core.js";
+import { getSession, patchSession } from "../channelrole/store.js";
 import { ALL, applicableOverwrites, basePerms, channelPerms, CH_TYPES, DOT, extrasOf, has, isVoice, itemGroups, LEGEND, P, SHORT, statusOf } from "./core.js";
 
 export { command } from "./command.js";
 
+const API = "https://discord.com/api/v10";
 export const prefix = "ps:";
-// custom_id:
-//   ps:o:<r|m>:<対象ID>:<ページ>  一覧のページ(「一覧に戻る」も同じ)
-//   ps:d:<r|m>:<対象ID>           チャンネルを選んで詳細(チャンネルセレクト)
-//   ps:n                          ページ番号の表示用(押せない)
+// custom_id は ps:<操作>:<r|m>:<対象ID>:<画面>。画面は p<ページ>(一覧) か c<チャンネルID>(詳細)
+//   o  画面を移る(ページ送り・一覧に戻る)      d  詳細を見るチャンネルを選ぶ
+//   t  対象のロール・メンバーを切り替える      ac テンプレートの適用先を選ぶ
+//   tp テンプレートを選ぶ                      ap 適用する
+//   ps:n はページ番号の表示用(押せない)
 
 const COLOR = 0x5865f2;
 const FIELD_MAX = 1000; // 埋め込みのフィールド1つは1024文字まで
-const PAGE_MAX = 3800; // 1ページ(埋め込み1つ)の一覧部分の文字数の目安。埋め込みは合計6000文字まで
+const PAGE_MAX = 3200; // 1ページの一覧部分の文字数の目安。埋め込みは結果の表示も含めて合計6000文字まで
 const PAGE_FIELDS = 12;
+const NOTE_MAX = 1000;
+const MAX_APPLY_SELECT = 10; // 適用先として選べる数
+const MAX_APPLY = 15; // 同期中のチャンネルも含めて、一度に設定する数(Workerの外部呼び出し上限に収めるため)
 const NO_PERM = "この操作には、「チャンネルの管理」と「ロールの管理」の両方(または管理者権限)が必要です。";
 
 const fail = (message) => ({ error: message });
+
+// 画面の文字列 <-> { page } / { channel }。古い形式(数字だけ)はページとして読む
+const viewOf = (s = "") => (/^c\d+$/.test(s) ? { channel: s.slice(1) } : { page: Number(s.replace(/^p/, "")) || 0 });
+const viewStr = (v) => (v.channel ? `c${v.channel}` : `p${v.page ?? 0}`);
 
 // ---------- データの取得 ----------
 // ロール一覧・チャンネル一覧と、対象(ロールID一覧・メンバーID・サーバー全体の権限)をまとめて返す
@@ -42,6 +62,7 @@ async function load(env, gid, kind, tid) {
       channels,
       roleIds,
       memberId: null,
+      label,
       base: basePerms(roles, gid, roleIds),
       who: `${label}${role.id === gid ? "(どのロールも持たないメンバー)" : "(@everyone + このロールだけを持つメンバーとして計算)"}`,
       special: role.managed ? "※ botや連携サービス用のロールです。" : "",
@@ -59,6 +80,7 @@ async function load(env, gid, kind, tid) {
     channels,
     roleIds,
     memberId: tid,
+    label: `<@${tid}>`,
     base,
     who: `<@${tid}>(ロール ${roleIds.length}個${roleIds.length ? `: ${roleIds.slice(0, 10).map((id) => `<@&${id}>`).join(" ")}${roleIds.length > 10 ? " …" : ""}` : ""})`,
     special: owner ? "👑 サーバーのオーナーなので、すべてのチャンネルですべての操作ができます。" : "",
@@ -66,6 +88,73 @@ async function load(env, gid, kind, tid) {
 }
 
 const adminNote = (t) => t.special || (t.base === ALL ? "⚡ 管理者権限を持っているので、すべてのチャンネルですべての操作ができます。" : "");
+
+// ---------- パネルの部品 ----------
+const ready = (st) => Boolean(st.mode && st.channels.length);
+
+// 1〜4行目(対象・詳細・適用先・テンプレート)
+function menus(kind, tid, v, st) {
+  const vs = viewStr(v);
+  return [
+    {
+      type: 1,
+      components: [
+        { type: 7, custom_id: `ps:t:${kind}:${tid}:${vs}`, placeholder: "対象のロール・メンバーを切り替え", default_values: [{ id: tid, type: kind === "r" ? "role" : "user" }] },
+      ],
+    },
+    {
+      type: 1,
+      components: [{ type: 8, custom_id: `ps:d:${kind}:${tid}:${vs}`, placeholder: "🔍 チャンネルを選んで、できる操作を詳しく見る", channel_types: CH_TYPES }],
+    },
+    {
+      type: 1,
+      components: [
+        {
+          type: 8,
+          custom_id: `ps:ac:${kind}:${tid}:${vs}`,
+          placeholder: `🧩 テンプレートの適用先(チャンネル・カテゴリ、最大${MAX_APPLY_SELECT})`,
+          min_values: 0,
+          max_values: MAX_APPLY_SELECT,
+          channel_types: CH_TYPES,
+          ...(st.channels.length ? { default_values: st.channels.map((id) => ({ id, type: "channel" })) } : {}),
+        },
+      ],
+    },
+    {
+      type: 1,
+      components: [
+        {
+          type: 3,
+          custom_id: `ps:tp:${kind}:${tid}:${vs}`,
+          placeholder: "🧩 テンプレートを選択",
+          options: MODE_OPTIONS.map((o) => ({ ...o, default: o.value === st.mode })),
+        },
+      ],
+    },
+  ];
+}
+
+const applyButton = (kind, tid, v, st) => ({
+  type: 2,
+  style: 3,
+  custom_id: `ps:ap:${kind}:${tid}:${viewStr(v)}`,
+  label: st.channels.length ? `適用(${st.channels.length}件)` : "適用",
+  disabled: !ready(st),
+});
+
+// 選択中のテンプレートの内容(埋め込みのフィールド)
+function templateField(t, st) {
+  const lines = [
+    `適用先: ${st.channels.length ? st.channels.map((c) => `<#${c}>`).join(" ") : "(未選択)"}`,
+    `テンプレート: ${st.mode ? `**${LABEL[st.mode]}** — ${MEANING[st.mode]}` : "(未選択)"}`,
+  ];
+  if (ready(st)) lines.push(`→ 「適用」で ${t.label} に設定します(カテゴリは、同期中のチャンネルにも反映)。`);
+  return { name: "🧩 テンプレートの適用", value: lines.join("\n").slice(0, 1024) };
+}
+
+// 適用結果などの注意書き(2つ目の埋め込み)
+const noteEmbed = (note) =>
+  note ? [{ description: note.length > NOTE_MAX ? `${note.slice(0, NOTE_MAX - 20)}\n…(長いので省略)` : note, color: note.includes("❌") || note.startsWith("⚠️") ? 0xed4245 : 0x57f287 }] : [];
 
 // ---------- 一覧 ----------
 // カテゴリごとに、Discordの並び順(テキスト系 → ボイス系、position順)で並べる
@@ -126,14 +215,10 @@ function paginate(fields) {
   return pages;
 }
 
-function detailSelect(kind, tid) {
-  return { type: 1, components: [{ type: 8, custom_id: `ps:d:${kind}:${tid}`, placeholder: "チャンネルを選んで、できる操作を詳しく見る", channel_types: CH_TYPES }] };
-}
-
-function overview(gid, kind, tid, t, page) {
+function overview(gid, kind, tid, t, v, st, note) {
   const { fields, count, total } = overviewFields(gid, t);
   const pages = paginate(fields);
-  const p = Math.min(Math.max(page, 0), pages.length - 1);
+  const p = Math.min(Math.max(v.page ?? 0, 0), pages.length - 1);
   const desc = [
     `**対象:** ${t.who}`,
     adminNote(t),
@@ -141,16 +226,13 @@ function overview(gid, kind, tid, t, page) {
     "",
     LEGEND,
   ].filter((x, n) => x || n === 3);
-  const components = [detailSelect(kind, tid)];
+  const row5 = [applyButton(kind, tid, { page: p }, st)];
   if (pages.length > 1) {
-    components.push({
-      type: 1,
-      components: [
-        { type: 2, style: 2, custom_id: `ps:o:${kind}:${tid}:${p - 1}`, label: "◀ 前へ", disabled: p === 0 },
-        { type: 2, style: 2, custom_id: "ps:n", label: `${p + 1} / ${pages.length}`, disabled: true },
-        { type: 2, style: 2, custom_id: `ps:o:${kind}:${tid}:${p + 1}`, label: "次へ ▶", disabled: p === pages.length - 1 },
-      ],
-    });
+    row5.push(
+      { type: 2, style: 2, custom_id: `ps:o:${kind}:${tid}:p${p - 1}`, label: "◀", disabled: p === 0 },
+      { type: 2, style: 2, custom_id: "ps:n", label: `${p + 1} / ${pages.length}`, disabled: true },
+      { type: 2, style: 2, custom_id: `ps:o:${kind}:${tid}:p${p + 1}`, label: "▶", disabled: p === pages.length - 1 }
+    );
   }
   return {
     embeds: [
@@ -158,11 +240,12 @@ function overview(gid, kind, tid, t, page) {
         title: "👁️ 権限シミュレーション — チャンネル一覧",
         description: desc.join("\n"),
         color: COLOR,
-        fields: pages[p].length ? pages[p] : [{ name: "チャンネル", value: "(表示できるチャンネルがありません)" }],
-        footer: { text: "チャンネルを選ぶと詳細を表示します。タイムアウト中などの一時的な状態は考慮しません。" },
+        fields: [...(pages[p].length ? pages[p] : [{ name: "チャンネル", value: "(表示できるチャンネルがありません)" }]), templateField(t, st)],
+        footer: { text: "🔍でチャンネルを選ぶと詳細を表示します。タイムアウト中などの一時的な状態は考慮しません。" },
       },
+      ...noteEmbed(note),
     ],
-    components,
+    components: [...menus(kind, tid, { page: p }, st), { type: 1, components: row5 }],
   };
 }
 
@@ -185,9 +268,9 @@ function overwriteLines(gid, ch, t) {
   });
 }
 
-function detail(gid, kind, tid, t, chId) {
-  const ch = t.channels.find((c) => c.id === chId);
-  if (!ch) return fail("チャンネルが見つかりませんでした(スレッドは対象外です)。");
+function detail(gid, kind, tid, t, v, st, note) {
+  const ch = t.channels.find((c) => c.id === v.channel);
+  if (!ch) return overview(gid, kind, tid, t, { page: 0 }, st, note || "⚠️ チャンネルが見つかりませんでした(スレッドは対象外です)。");
   const p = channelPerms(t.base, ch, gid, t.roleIds, t.memberId);
   const s = ch.type === 4 ? (has(p, P.VIEW) ? "green" : "red") : statusOf(p, ch.type);
   const parent = ch.parent_id && t.channels.find((c) => c.id === ch.parent_id);
@@ -200,7 +283,7 @@ function detail(gid, kind, tid, t, chId) {
   const ows = overwriteLines(gid, ch, t);
   let owText = ows.length ? ows.join("\n") : "なし(サーバー全体のロールの権限がそのまま使われます)";
   if (owText.length > 1024) owText = `${owText.slice(0, 1000)}\n…(省略)`;
-  fields.push({ name: "🔧 このチャンネルで効いている上書き", value: owText });
+  fields.push({ name: "🔧 このチャンネルで効いている上書き", value: owText }, templateField(t, st));
 
   const desc = [
     `**対象:** ${t.who}`,
@@ -220,46 +303,158 @@ function detail(gid, kind, tid, t, chId) {
         fields,
         footer: { text: "上書きは @everyone → ロール → メンバー個別 の順に適用され、ロール同士では許可が優先されます。" },
       },
+      ...noteEmbed(note),
     ],
     components: [
-      detailSelect(kind, tid),
-      { type: 1, components: [{ type: 2, style: 2, custom_id: `ps:o:${kind}:${tid}:0`, label: "← 一覧に戻る" }] },
+      ...menus(kind, tid, v, st),
+      { type: 1, components: [applyButton(kind, tid, v, st), { type: 2, style: 2, custom_id: `ps:o:${kind}:${tid}:p0`, label: "← 一覧に戻る" }] },
     ],
   };
 }
 
-// 画面を作る。view は { page } か { channel }
-async function render(env, gid, kind, tid, view) {
+// 画面を作る。v は { page } か { channel }、st はテンプレートの選択 { channels, mode }
+async function render(env, gid, kind, tid, v, st, note = "") {
   const t = await load(env, gid, kind, tid);
   if (t.error) return t;
-  return view.channel ? detail(gid, kind, tid, t, view.channel) : overview(gid, kind, tid, t, view.page ?? 0);
+  return v.channel ? detail(gid, kind, tid, t, v, st, note) : overview(gid, kind, tid, t, v, st, note);
 }
 
 const out = (type, data) => json({ type, data: { ...data, allowed_mentions: { parse: [] } } });
 
+// ---------- テンプレートの適用 ----------
+// 上書きの組が同じなら「同期中」(Discordのアプリでカテゴリと同期されている状態)
+const owKey = (ch) =>
+  JSON.stringify(
+    (ch.permission_overwrites ?? []).map((o) => [o.id, o.type, String(o.allow), String(o.deny)]).sort((a, b) => (a[0] < b[0] ? -1 : 1))
+  );
+
+async function applyTemplate(i, env, kind, tid, st) {
+  const gid = i.guild_id;
+  if (kind === "m" && tid === i.application_id) return "⚠️ bot自身には適用できません(botがチャンネルを管理できなくなるおそれがあるため)。";
+  const r = await dc(env, `/guilds/${gid}/channels`);
+  if (!r.ok) return `⚠️ チャンネルを取得できませんでした(${r.status})。`;
+  const channels = await r.json();
+
+  // 選んだチャンネル + カテゴリと同期中の中のチャンネル(重複は除く)
+  const targets = [];
+  const seen = new Set();
+  const add = (ch) => !seen.has(ch.id) && (seen.add(ch.id), targets.push(ch));
+  const missing = [];
+  const unsynced = [];
+  for (const id of st.channels) {
+    const ch = channels.find((c) => c.id === id);
+    if (!ch) {
+      missing.push(id);
+      continue;
+    }
+    add(ch);
+    if (ch.type === 4) {
+      for (const c of channels.filter((x) => x.parent_id === ch.id)) {
+        if (owKey(c) === owKey(ch)) add(c);
+        else unsynced.push(c.id);
+      }
+    }
+  }
+  if (targets.length > MAX_APPLY) {
+    return `⚠️ 同期中のチャンネルを含めると${targets.length}件になり、一度に設定できる${MAX_APPLY}件を超えます。適用先を減らすか、分けて適用してください。`;
+  }
+
+  const memo = {};
+  const ok = [];
+  const ng = [];
+  const errors = new Set();
+  let botNote = false;
+  for (const ch of targets) {
+    const res = await applyMode(i, env, ch, tid, st.mode, memo, { type: kind === "m" ? 1 : 0, source: "/permsim" });
+    if (res.ok) {
+      ok.push(ch.id);
+      botNote ||= res.botNote;
+    } else {
+      ng.push(ch.id);
+      errors.add(res.error);
+    }
+  }
+  const who = kind === "r" ? (tid === gid ? "@everyone" : `<@&${tid}>`) : `<@${tid}>`;
+  const mention = (ids) => ids.map((id) => `<#${id}>`).join(" ");
+  return [
+    `**適用結果: ${LABEL[st.mode]} → ${who}**`,
+    ok.length ? `✅ ${mention(ok)}` : "",
+    ng.length ? `❌ ${mention(ng)}` : "",
+    ...errors,
+    missing.length ? `❌ 見つからなかったチャンネル: ${missing.length}件` : "",
+    unsynced.length ? `ℹ️ カテゴリと同期していないため変えなかったチャンネル: ${mention(unsynced.slice(0, 10))}${unsynced.length > 10 ? " …" : ""}` : "",
+    botNote ? "※ bot自身がチャンネルを見られなくならないよう、bot用の閲覧許可も付けました。" : "",
+    "上の一覧・詳細は適用後の権限で計算し直しています。",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 // ---------- /permsim role | member ----------
 export async function handleCommand(i, env) {
   if (!i.guild_id) return reply("サーバーの中で使ってください。");
-  if (!allowed(i)) return reply(`このコマンドには、「チャンネルの管理」と「ロールの管理」の両方(または管理者権限)が必要です。`);
+  if (!allowed(i)) return reply(NO_PERM);
   const sub = i.data.options?.[0];
   if (sub?.name !== "role" && sub?.name !== "member") return reply("未対応のコマンドです。");
   const opt = Object.fromEntries((sub.options ?? []).map((o) => [o.name, o.value]));
   const kind = sub.name === "role" ? "r" : "m";
-  const res = await render(env, i.guild_id, kind, opt.role ?? opt.member, opt.channel ? { channel: opt.channel } : { page: 0 });
+  const res = await render(env, i.guild_id, kind, opt.role ?? opt.member, opt.channel ? { channel: opt.channel } : { page: 0 }, { channels: [], mode: null });
   if (res.error) return reply(res.error);
   return out(4, { ...res, flags: 64 });
 }
 
-// ---------- ボタン・メニュー ----------
-export async function handleComponent(i, env) {
+// ---------- パネルの操作 ----------
+export async function handleComponent(i, env, ctx) {
   if (!i.guild_id || !allowed(i)) return reply(NO_PERM);
-  const [, act, kind, tid, page] = i.data.custom_id.split(":");
+  const gid = i.guild_id;
+  const mid = i.message?.id;
+  let [, act, kind, tid, vs] = i.data.custom_id.split(":");
   if (!["r", "m"].includes(kind) || !/^\d+$/.test(tid ?? "")) return reply("未対応の操作です。");
-  let view;
-  if (act === "o") view = { page: Number(page) || 0 };
-  else if (act === "d" && i.data.values?.[0]) view = { channel: i.data.values[0] };
-  else return reply("未対応の操作です。");
-  const res = await render(env, i.guild_id, kind, tid, view);
+  let v = viewOf(vs);
+
+  if (act === "ap") {
+    const st = await getSession(env, mid);
+    if (!ready(st)) {
+      const res = await render(env, gid, kind, tid, v, st, "⚠️ 適用先とテンプレートを選んでください。");
+      return res.error ? reply(res.error) : out(7, res);
+    }
+    // 適用は時間がかかるので、先に「変更なし」で応答して、あとからパネルを書き換える
+    ctx.waitUntil(
+      (async () => {
+        let note;
+        try {
+          note = await applyTemplate(i, env, kind, tid, st);
+        } catch (e) {
+          console.error(e);
+          note = `⚠️ 失敗しました（${e.message}）`;
+        }
+        const res = await render(env, gid, kind, tid, v, st, note);
+        await fetch(`${API}/webhooks/${i.application_id}/${i.token}/messages/@original`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(res.error ? { content: res.error, embeds: [], components: [] } : { ...res, allowed_mentions: { parse: [] } }),
+        });
+      })()
+    );
+    return json({ type: 6 });
+  }
+
+  if (act === "o") {
+    // ページ送り・一覧に戻る(画面は custom_id のとおり)
+  } else if (act === "d" && i.data.values?.[0]) {
+    v = { channel: i.data.values[0] };
+  } else if (act === "t" && i.data.values?.[0]) {
+    tid = i.data.values[0];
+    kind = i.data.resolved?.roles?.[tid] ? "r" : "m";
+    // 画面(ページ・詳細のチャンネル)はそのまま。チャンネルの並びは対象によらないので、同じページを見比べられる
+  } else if (act === "ac") {
+    await patchSession(env, mid, { channels: i.data.values ?? [] });
+  } else if (act === "tp") {
+    await patchSession(env, mid, { mode: i.data.values?.[0] ?? null });
+  } else {
+    return reply("未対応の操作です。");
+  }
+  const res = await render(env, gid, kind, tid, v, await getSession(env, mid));
   if (res.error) return reply(res.error);
   return out(7, res);
 }
