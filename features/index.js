@@ -13,5 +13,6 @@ import * as ticket from "./ticket/index.js";
 import * as gateway from "./gateway/index.js";
 import * as rr from "./rr/index.js";
 import * as channelrole from "./channelrole/index.js";
+import * as permsim from "./permsim/index.js";
 
-export const features = [bump, ticket, gateway, rr, channelrole];
+export const features = [bump, ticket, gateway, rr, channelrole, permsim];
