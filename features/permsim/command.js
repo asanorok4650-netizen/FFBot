@@ -16,18 +16,14 @@ export const command = {
   description: "ロール・メンバーからチャンネルがどう見えるかをシミュレーションします",
   // 非公開チャンネルの名前も見えるので、/channelrole と同じく「チャンネルの管理」(1<<4) + 「ロールの管理」(1<<28) を持つ人だけに表示する(管理者は常に可)
   default_member_permissions: String((1n << 4n) | (1n << 28n)),
+  // ロール・メンバーのどちらでも選べる1つのオプション(type 9 = メンション可能)にまとめる
   options: [
     {
-      type: 1,
-      name: "role",
-      description: "ロールから見た見え方(@everyone + そのロールだけを持つメンバーとして計算)",
-      options: [{ type: 8, name: "role", description: "対象のロール", required: true }, channel],
+      type: 9,
+      name: "target",
+      description: "対象のロールまたはメンバー(ロールは @everyone + そのロールだけを持つメンバーとして計算)",
+      required: true,
     },
-    {
-      type: 1,
-      name: "member",
-      description: "メンバーから見た見え方(持っているロール・個別の上書き・管理者権限をすべて反映)",
-      options: [{ type: 6, name: "member", description: "対象のメンバー", required: true }, channel],
-    },
+    channel,
   ],
 };
