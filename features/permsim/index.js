@@ -335,7 +335,7 @@ async function applyTemplate(i, env, kind, tid, st) {
   if (!r.ok) return `⚠️ チャンネルを取得できませんでした(${r.status})。`;
   const channels = await r.json();
 
-  // 選んだチャンネル + カテゴリと同期中の中のチャンネル(重複は除く)
+  // 選んだチャンネル + カテゴリと同期中のチャンネル(重複は除く)
   const targets = [];
   const seen = new Set();
   const add = (ch) => !seen.has(ch.id) && (seen.add(ch.id), targets.push(ch));
