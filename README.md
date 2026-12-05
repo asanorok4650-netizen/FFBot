@@ -21,6 +21,15 @@
 
 botには「チャンネルの管理」「チャンネルを見る」「メッセージを送信」「埋め込みリンク」「ファイルを添付」「メッセージ履歴を読む」権限が必要(管理者権限なら不要)。
 
+### /permsim カテゴリ(要「チャンネルの管理」+「ロールの管理」)
+
+特定のロール・メンバーから、チャンネルがどう見えるか・どんな操作ができるかを埋め込みで表示する(設定は変えない。結果は実行した人にだけ見える)。
+
+- `/permsim role role [channel]` @everyone + そのロールだけを持つメンバーとして計算
+- `/permsim member member [channel]` 実際のロール・メンバー個別の上書き・管理者権限・オーナーを反映
+- `channel` 省略時はサーバー全体の一覧(カテゴリ別、🟢見る＋送信 / 🟡見るだけ / 🔴見えない と 🧵📎📢📹🛠️ の操作アイコン、ページ送りあり)
+- `channel` 指定時、または一覧のメニューでチャンネルを選ぶと、そのチャンネルの操作ごとの ✅/❌ と、効いている権限の上書きを表示
+
 ## ファイル構成
 
 ```
@@ -30,6 +39,7 @@ features/
   index.js                機能の一覧(新しい機能はここに1行足す)
   bump/                   /bump(入口 index.js、コマンド定義 command.js、検知・通知 notify.js、KV store.js、掲示板 boards.js)
   ticket/                 /ticket(入口 index.js、コマンド定義 command.js)
+  permsim/                /permsim(入口 index.js、コマンド定義 command.js、権限の計算 core.js)
 scripts/register-commands.mjs   各機能の command を集めて登録
 ```
 
