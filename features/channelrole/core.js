@@ -107,19 +107,20 @@ async function botHasRole(env, i, roleId, memo) {
   return memo.botRoles.includes(roleId);
 }
 
-// 1つのチャンネル×1つのロールにモードを適用する。成功なら { ok: true, botNote }、失敗なら { ok: false, error }
-export async function applyMode(i, env, ch, roleId, mode, memo = {}) {
+// 1つのチャンネル×1つのロール(type 0)またはメンバー(type 1)にモードを適用する。成功なら { ok: true, botNote }、失敗なら { ok: false, error }
+// source は監査ログの理由に使うコマンド名(/permsim のパネルからも使う)
+export async function applyMode(i, env, ch, roleId, mode, memo = {}, { type = 0, source = "/channelrole" } = {}) {
   const gid = i.guild_id;
   const modes = modesOf(ch.type);
   const m = mode === "reset" ? { allow: 0n, deny: 0n } : modes[mode];
   if (!m) return { ok: false, error: "未対応のモードです。" };
   const managed = managedOf(modes);
-  const reason = `/channelrole ${mode} (${i.member.user.username})`;
+  const reason = `${source} ${mode} (${i.member.user.username})`;
 
   // deny で、@everyone やbotが持っているロールを見えなくすると、bot自身もそのチャンネルを見られなくなって、あとから直せなくなるおそれがある。
   // 先にbot自身のメンバー別の上書きで、見る権限を確保しておく
   let botNote = false;
-  if (mode === "deny" && (roleId === gid || (await botHasRole(env, i, roleId, memo)))) {
+  if (mode === "deny" && type === 0 && (roleId === gid || (await botHasRole(env, i, roleId, memo)))) {
     const ob = findOw(ch, i.application_id);
     const r = await setOverwrite(env, ch.id, i.application_id, 1, BigInt(ob?.allow ?? 0) | P.VIEW, BigInt(ob?.deny ?? 0) & ~P.VIEW, reason);
     if (!r.ok) return { ok: false, error: setFail(r.status) };
@@ -130,7 +131,7 @@ export async function applyMode(i, env, ch, roleId, mode, memo = {}) {
   const old = findOw(ch, roleId);
   const allow = (BigInt(old?.allow ?? 0) & ~managed) | m.allow;
   const deny = (BigInt(old?.deny ?? 0) & ~managed) | m.deny;
-  const r = await setOverwrite(env, ch.id, roleId, 0, allow, deny, reason);
+  const r = await setOverwrite(env, ch.id, roleId, type, allow, deny, reason);
   return r.ok ? { ok: true, botNote } : { ok: false, error: setFail(r.status) };
 }
 
