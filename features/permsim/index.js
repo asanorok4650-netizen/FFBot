@@ -1,6 +1,7 @@
 // /permsim カテゴリ: 特定のロール・メンバーから、チャンネルがどう見えるかをシミュレーションし、そのままテンプレートで権限も変えられるパネル
-//   /permsim role role:@ロール [channel]      @everyone + そのロールだけを持つメンバーとして計算
-//   /permsim member member:@メンバー [channel] 実際に持っているロール・個別の上書き・管理者権限・オーナーをすべて反映
+//   /permsim target:@ロールまたは@メンバー [channel]
+//     ロール   … @everyone + そのロールだけを持つメンバーとして計算
+//     メンバー … 実際に持っているロール・個別の上書き・管理者権限・オーナーをすべて反映
 // channel を省略するとサーバー全体の一覧(カテゴリ別・ページ送り)、指定するとそのチャンネルでできる操作の詳細を埋め込みで表示する
 //
 // パネルの部品(最大5行):
@@ -10,7 +11,7 @@
 //   4. テンプレート(allow / read-only / deny / reset。/channelrole と同じ中身)
 //   5. 適用ボタン + ページ送り(詳細では「一覧に戻る」)
 // テンプレートの適用先は、選択中の対象(ロールなら上書き type 0、メンバーなら type 1)に設定する。
-// カテゴリを選ぶと、Discordのアプリでカテゴリを編集したときと同じく、カテゴリと「同期中」の中のチャンネルにも反映する
+// カテゴリを選ぶと、Discordのアプリでカテゴリを編集したときと同じく、カテゴリと「同期中」のチャンネルにも反映する
 //
 // 対象と表示中の画面は custom_id に入れる。適用先・テンプレートの選択だけは /channelrole のダッシュボードと同じ表(cr_sessions)にメッセージIDで保存する
 import { dc } from "../../lib/discord.js";
@@ -390,15 +391,16 @@ async function applyTemplate(i, env, kind, tid, st) {
     .join("\n");
 }
 
-// ---------- /permsim role | member ----------
+// ---------- /permsim target [channel] ----------
 export async function handleCommand(i, env) {
   if (!i.guild_id) return reply("サーバーの中で使ってください。");
   if (!allowed(i)) return reply(NO_PERM);
-  const sub = i.data.options?.[0];
-  if (sub?.name !== "role" && sub?.name !== "member") return reply("未対応のコマンドです。");
-  const opt = Object.fromEntries((sub.options ?? []).map((o) => [o.name, o.value]));
-  const kind = sub.name === "role" ? "r" : "m";
-  const res = await render(env, i.guild_id, kind, opt.role ?? opt.member, opt.channel ? { channel: opt.channel } : { page: 0 }, { channels: [], mode: null });
+  const opt = Object.fromEntries((i.data.options ?? []).map((o) => [o.name, o.value]));
+  const tid = opt.target;
+  if (!tid) return reply("対象のロールまたはメンバーを指定してください。");
+  // メンション可能オプションは、選ばれたものが resolved.roles か resolved.users に入る
+  const kind = i.data.resolved?.roles?.[tid] ? "r" : "m";
+  const res = await render(env, i.guild_id, kind, tid, opt.channel ? { channel: opt.channel } : { page: 0 }, { channels: [], mode: null });
   if (res.error) return reply(res.error);
   return out(4, { ...res, flags: 64 });
 }
