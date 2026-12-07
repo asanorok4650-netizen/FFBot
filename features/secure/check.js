@@ -58,6 +58,7 @@ async function requirements(env, gid) {
       guild: MANAGE_ROLES | MANAGE_MESSAGES | POST | (ACTION_BIT[actionOf(hc.action).kind] ?? 0n),
       channels: hc.channels.map((id) => [id, POST | HISTORY | MANAGE_MESSAGES]),
     },
+    { emoji: "🔍", name: "権限スキャン(権限を外す)", guild: MANAGE_ROLES },
   ];
 }
 
