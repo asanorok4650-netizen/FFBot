@@ -2,11 +2,12 @@
 // Gateway(Render)が、ハニーポットのチャンネルへの投稿だけを HONEYPOT として転送する(本文は読まない)
 // 設定は /secure honeypot の編集パネル(panel.js)で行う。このモジュールにスラッシュコマンドはない
 //
-// 投稿は必ず削除する。処分(BAN / キック / タイムアウト)・DM・ログは、同じ人の連投では1分に1回だけ
+// 投稿は設定で削除するか残すかを選べる(削除は毎回)。処分(BAN / キック / タイムアウト)・DM・ログ・カウンターは、同じ人の連投では1分に1回だけ
 import { dc, send } from "../../lib/discord.js";
 import { reply } from "../../lib/interactions.js";
 import { secureLog } from "../secure/store.js";
-import { loadHc, channelIndex, actionOf, actionName } from "./config.js";
+import { loadHc, channelIndex, actionOf, actionName, warningMessage } from "./config.js";
+import { addCaught } from "./store.js";
 import { handlePanel } from "./panel.js";
 
 export const prefix = "honeypot_";
@@ -69,6 +70,18 @@ async function notify(env, uid, guildName, cfg) {
   return r.ok;
 }
 
+// 捕まえた数を1増やし、カウンターがオンなら警告文の数字を書き換える(D1が未準備なら何もしない)
+async function countUp(env, gid, channelId, cfg) {
+  try {
+    const row = await addCaught(env, gid, channelId);
+    if (cfg.counter && row?.message_id) {
+      await dc(env, `/channels/${channelId}/messages/${row.message_id}`, { method: "PATCH", body: JSON.stringify(warningMessage(cfg, row.caught)) });
+    }
+  } catch (e) {
+    console.error(`honeypot: カウンターを更新できませんでした(${e.message})`);
+  }
+}
+
 // event: { type: "HONEYPOT", guild_id, channel_id, message_id, author_id, roles }
 export async function handleGatewayEvent(event, env) {
   if (event.type !== "HONEYPOT" || !event.guild_id || !event.author_id) return;
@@ -85,8 +98,10 @@ export async function handleGatewayEvent(event, env) {
   if (!guild) return console.error(`honeypot: guild ${gid} の情報を取得できませんでした (${gr.status})`);
   if (isStaff(guild, uid, roles)) return; // 管理者が試しに書き込んだときなど
 
-  // 投稿は毎回消す
-  const del = await dc(env, `/channels/${event.channel_id}/messages/${event.message_id}`, { method: "DELETE", headers: { "X-Audit-Log-Reason": reasonOf(event.channel_id) } });
+  // 投稿は(削除する設定なら)毎回消す
+  const del = cfg.deleteMessage
+    ? await dc(env, `/channels/${event.channel_id}/messages/${event.message_id}`, { method: "DELETE", headers: { "X-Audit-Log-Reason": reasonOf(event.channel_id) } })
+    : null;
 
   // 連投: 処分・DM・ログは1分に1回だけ(KVは原子的ではないので、ほぼ同時の数件は重なることがある)
   const hitKey = `honeypot:hit:${gid}:${uid}`;
@@ -96,13 +111,16 @@ export async function handleGatewayEvent(event, env) {
   const a = actionOf(cfg.action);
   const dmSent = cfg.dm && a.kind !== "delete" ? await notify(env, uid, guild.name, cfg).catch(() => false) : null;
   const failed = await punish(env, gid, uid, cfg, event.channel_id);
+  if (!failed) await countUp(env, gid, event.channel_id, cfg);
 
   await secureLog(env, gid, {
     title: failed ? "⚠️ ハニーポット: 処分に失敗" : "🍯 ハニーポット",
     description: [
       `<@${uid}>(${uid})が <#${event.channel_id}> に投稿しました`,
       `処分: ${a.label}${failed ? ` → 失敗(${failed})。botの権限(BAN・キック・タイムアウト)と、botのロールが相手より上にあるか確認してください` : ""}`,
-      `投稿の削除: ${del.ok || del.status === 404 ? "済み" : `失敗(${del.status})。botの「メッセージの管理」権限を確認してください`}`,
+      del === null
+        ? `投稿: 残しています(https://discord.com/channels/${gid}/${event.channel_id}/${event.message_id})`
+        : `投稿の削除: ${del.ok || del.status === 404 ? "済み" : `失敗(${del.status})。botの「メッセージの管理」権限を確認してください`}`,
       dmSent === null ? "" : `DM: ${dmSent ? "送信済み" : "送れませんでした(DMを受け付けていない可能性)"}`,
     ]
       .filter(Boolean)

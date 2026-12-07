@@ -1,6 +1,6 @@
 -- bump状態のテーブル(D1: ffbot)。サーバー×ボードごとに1行
 -- 新規作成: wrangler d1 execute ffbot --remote --file=schema.sql
--- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql、004-rr-dashboard.sql、005-lockdown.sql)
+-- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql、004-rr-dashboard.sql、005-lockdown.sql、006-honeypot.sql)
 -- phase: watching(bump待ち) / cooldown(通知待ち) / notifying(通知を送信中。claimed_at から2分たつと別の呼び出しが取り直せる)
 -- last_seen: この時刻より後のbumpだけを拾う基準(ms) / bumped_at: 直近のbump時刻(ms) / claimed_at: 通知の送信権を取った時刻(ms)
 CREATE TABLE IF NOT EXISTS bump_state (
@@ -99,3 +99,13 @@ CREATE TABLE IF NOT EXISTS lockdown_channels (
   state      TEXT    NOT NULL DEFAULT 'pending',
   PRIMARY KEY (guild_id, channel_id)
 );
+
+-- /secure honeypot
+-- honeypot_posts: ハニーポットのチャンネルごとの、投稿した警告文のメッセージID(更新に使う)と、捕まえた数(カウンター)
+CREATE TABLE IF NOT EXISTS honeypot_posts (
+  channel_id TEXT PRIMARY KEY,
+  guild_id   TEXT    NOT NULL,
+  message_id TEXT,
+  caught     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_honeypot_posts_guild ON honeypot_posts (guild_id);

@@ -21,6 +21,7 @@
   - 未導入のモジュールは「おまかせで導入」ボタンで、必要なチャンネル・ロールをbotが作って導入できる
 - `/secure ticket` チケット(お問い合わせ)の編集パネルを開く
   - カテゴリ・ログチャンネル(**必須**。閉じたときに会話ログをtxtで送ってからチャンネルを削除する)・対応ロールをメニューで選ぶ(選択を外すと未設定)
+  - 対応ロールを変えると、ログチャンネルと開いているチケット(最大20件)の閲覧権限も新しいロールに付け替える(前のロールからは、チケット用に許可した分だけを外す)
   - クールタイム(分)・同時に開ける数・画像添付欄、パネル(タイトル・説明・色・ボタン・画像)と起票フォーム・チケット内の文面を編集
   - 一番下のメニューでチャンネルを選ぶと、チケット作成パネルを送信
   - おまかせ導入では、カテゴリ「🎫 チケット」と非公開のログチャンネル「ticket-log」を作る
@@ -40,11 +41,14 @@
   - 解除すると、ロックで止めた権限だけをロック前の状態に戻す(ロック中に変えたほかの権限はそのまま)
   - チャンネルが多いときは、最初の分をすぐ処理して、残りは1分ごとに自動で進む(パネルの「🔄 更新」で進捗を確認)
 - `/secure honeypot` ハニーポット(書き込んではいけないチャンネル)の編集パネルを開く
-  - ハニーポットにするチャンネル(最大5)。人が投稿すると、投稿を削除して処分する
-  - 処分: BAN(直近1時間 / 24時間 / 7日の投稿も削除、または残す)/ キック / タイムアウト(10分 / 1時間 / 1日 / 7日)/ 投稿の削除のみ
+  - ハニーポットにするチャンネル(最大5)。人が投稿すると処分する
+  - 処分: BAN(直近1時間 / 24時間 / 7日の投稿も削除、または残す)/ キック / タイムアウト(10分 / 1時間 / 1日 / 7日)/ 処分しない(記録・カウントのみ)
+  - 投稿を削除する / 残す(残しても、BANの「直近の投稿も削除」を選んでいればBANで消える)
   - 処分しないロール(最大10)。管理者・「サーバーの管理」を持つ人・オーナー・botは常に除外
-  - 処分の前に理由をDMで送る(オン / オフ)。警告文を編集して、各チャンネルに投稿できる(`{action}` は処分の名前になる)
-  - 同じ人の連投は、投稿は毎回削除し、処分・DM・ログは1分に1回だけ
+  - 処分の前に理由をDMで送る(オン / オフ)
+  - 警告文(タイトル・本文。`{action}` は処分の名前になる)を各チャンネルに投稿する。投稿済みの警告文は、文面・処分・カウンターを変えると自動で書き換わる
+  - カウンター(オン / オフ): 警告文の下に「🍯 捕まえた数」を表示し、引っかかるたびに増やす(チャンネルごと)
+  - 同じ人の連投は、投稿は毎回削除し、処分・DM・ログ・カウンターは1分に1回だけ
   - Gateway(Render)が必要(本文は読まないので Message Content Intent は不要)。Gateway が止まっている間は働かない
   - おまかせ導入では、一番上にチャンネル「🍯honeypot」を作って警告文を投稿する(処分は BAN・直近1時間の投稿も削除)
 
@@ -109,9 +113,9 @@ features/
   index.js                機能の一覧(新しい機能はここに1行足す)
   bump/                   /bump(入口 index.js、コマンド定義 command.js、検知・通知 notify.js、KV store.js、掲示板 boards.js)
   secure/                 /secure(入口 index.js、コマンド定義 command.js、共通設定・セキュリティログ store.js)
-  ticket/                 チケット(動作 index.js、設定 config.js、/secure ticket の編集パネル panel.js)
+  ticket/                 チケット(動作 index.js、設定 config.js、/secure ticket の編集パネル panel.js、対応ロールの付け替え staff.js)
   verify/                 認証(動作・参加時のロール index.js、設定 config.js、/secure verify の編集パネル panel.js)
-  honeypot/               ハニーポット(処分 index.js、設定 config.js、/secure honeypot の編集パネル panel.js)
+  honeypot/               ハニーポット(処分 index.js、設定 config.js、警告文・カウンターの D1 store.js、/secure honeypot の編集パネル panel.js)
   lockdown/               ロックダウン(入口・cron index.js、処理 core.js、設定 config.js、D1 store.js、/secure lockdown のパネル panel.js)
   permsim/                /permsim(入口 index.js、コマンド定義 command.js、権限の計算 core.js)
   rr/                     /rr(入口 index.js、コマンド定義 command.js、リアクション処理 realtime.js、D1 store.js、絵文字 emoji.js)
@@ -136,6 +140,7 @@ scripts/register-commands.mjs   各機能の command を集めて登録
 ## デプロイ手順
 
 1. 上の環境変数を設定してデプロイ
+   - D1 は、新しく作るなら `wrangler d1 execute ffbot --remote --file=schema.sql`。作成済みなら `migrations/` の未適用のものを番号順に流す(例 `--file=migrations/006-honeypot.sql`)
 2. Discord Developer Portal の Interactions Endpoint URL に `https://<worker>/interactions` を登録
 3. `DISCORD_TOKEN=... DISCORD_APP_ID=... npm run register` でコマンドを登録(コマンドを変えたときだけ)
 4. Worker のトップページ(`/`)にある招待リンクでサーバーに追加して、`/bump setup` を実行

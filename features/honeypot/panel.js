@@ -2,16 +2,20 @@
 //
 // パネルの部品:
 //   1. ハニーポットのチャンネル(最大5)  2. 処分  3. 処分しないロール(最大10)
-//   4. [DM: オン/オフ] [✏️ 警告文] [📌 警告文を投稿] [← 一覧に戻る]
+//   4. [DM: オン/オフ] [投稿: 削除/残す] [カウンター: オン/オフ]
+//   5. [✏️ 警告文] [📌 警告文を投稿・更新] [← 一覧に戻る]
+// 警告文は投稿したメッセージIDを D1 に覚えておき、文面・処分・カウンターを変えたら、そのメッセージを書き換える
 import { dc, send, editOriginal } from "../../lib/discord.js";
 import { json, reply, isAdmin } from "../../lib/interactions.js";
 import { label, textInput, modalValues, str, noteEmbed } from "../../lib/ui.js";
 import { pokeGateway } from "../../lib/gateway.js";
-import { loadHc, saveHc, ACTIONS, actionOf, warningText, MAX_CHANNELS } from "./config.js";
+import { loadHc, saveHc, ACTIONS, actionOf, warningMessage, MAX_CHANNELS } from "./config.js";
+import { getPosts, setPost } from "./store.js";
 
 const NO_PERM = "この操作には「管理者」権限が必要です。";
 const C = (ids) => ids.map((id) => `<#${id}>`).join(" ");
 const GATEWAY_NOTE = "ハニーポットは Gateway(Render)が動いている間だけ働きます(`/gateway check` で確認できます)。";
+const NO_D1 = "⚠️ D1のマイグレーション(migrations/006-honeypot.sql)が未適用のため、カウンターと警告文の書き換えが使えません。";
 
 // /secure panel の一覧に出す1行
 export async function honeypotSummary(env, gid) {
@@ -22,26 +26,34 @@ export async function honeypotSummary(env, gid) {
 
 // ---------- パネルの見た目 ----------
 export async function honeypotPanel(env, gid, note = "") {
-  const cfg = await loadHc(env, gid);
+  const [cfg, posts] = await Promise.all([loadHc(env, gid), getPosts(env, gid)]);
+  const a = actionOf(cfg.action);
+  const caught = posts ? cfg.channels.reduce((n, id) => n + (posts[id]?.caught ?? 0), 0) : null;
+  const unposted = posts ? cfg.channels.filter((id) => !posts[id]?.message_id) : [];
   const lines = [
     `**チャンネル:** ${cfg.channels.length ? C(cfg.channels) : "未設定"}`,
-    `**処分:** ${actionOf(cfg.action).label}(投稿は常に削除)`,
+    `**処分:** ${a.label}`,
+    `**投稿:** ${cfg.deleteMessage ? "削除する" : "残す"}${!cfg.deleteMessage && a.kind === "ban" && a.sec ? "(ただし、BANの「直近の投稿も削除」で消えます)" : ""}`,
     `**処分しないロール:** ${cfg.exemptRoles.length ? cfg.exemptRoles.map((id) => `<@&${id}>`).join(" ") : "なし"}(管理者・「サーバーの管理」を持つ人・botは常に除外)`,
     `**処分の前のDM:** ${cfg.dm ? "送る" : "送らない"}`,
-    "",
-    `**警告文のプレビュー:**\n${warningText(cfg)}`,
+    `**カウンター:** ${cfg.counter ? "表示する" : "表示しない"}${caught === null ? "" : `(これまでに捕まえた数: ${caught})`}`,
+    ...(unposted.length ? ["", `📌 警告文をまだ投稿していないチャンネル: ${C(unposted)}`] : []),
     "",
     `※ ${GATEWAY_NOTE}`,
+    ...(posts ? [] : [NO_D1]),
   ];
+  const preview = warningMessage(cfg, caught ?? 0);
   const button = (custom_id, text, style = 2, disabled = false) => ({ type: 2, style, custom_id, label: text, disabled });
+  const toggle = (custom_id, text, on) => button(custom_id, text, on ? 1 : 2);
   return {
     embeds: [
       {
         title: `🍯 ハニーポット ${cfg.channels.length ? "✅" : "⬜"}`,
         description: lines.join("\n").slice(0, 4000),
         color: 0xf0b232,
-        footer: { text: "警告文は、チャンネルを選んだあと「📌 警告文を投稿」で各チャンネルに送ります。" },
+        footer: { text: "下は警告文のプレビューです。文面・処分・カウンターを変えると、投稿済みの警告文も書き換えます。" },
       },
+      { ...preview.embeds[0], footer: { text: cfg.counter ? `プレビュー(カウンター: 🍯 捕まえた数: ${caught ?? 0})` : "プレビュー" } },
       ...noteEmbed(note),
     ],
     components: [
@@ -61,7 +73,7 @@ export async function honeypotPanel(env, gid, note = "") {
       },
       {
         type: 1,
-        components: [{ type: 3, custom_id: "honeypot_p:action", placeholder: "処分", options: ACTIONS.map((a) => ({ label: a.label, value: a.value, default: a.value === cfg.action })) }],
+        components: [{ type: 3, custom_id: "honeypot_p:action", placeholder: "処分", options: ACTIONS.map((x) => ({ label: x.label, value: x.value, default: x.value === cfg.action })) }],
       },
       {
         type: 1,
@@ -79,9 +91,16 @@ export async function honeypotPanel(env, gid, note = "") {
       {
         type: 1,
         components: [
-          button("honeypot_p:dm", `✉️ DM: ${cfg.dm ? "オン" : "オフ"}`, cfg.dm ? 1 : 2),
+          toggle("honeypot_p:dm", `✉️ DM: ${cfg.dm ? "オン" : "オフ"}`, cfg.dm),
+          toggle("honeypot_p:delete", `🗑️ 投稿: ${cfg.deleteMessage ? "削除" : "残す"}`, cfg.deleteMessage),
+          toggle("honeypot_p:counter", `🔢 カウンター: ${cfg.counter ? "オン" : "オフ"}`, cfg.counter),
+        ],
+      },
+      {
+        type: 1,
+        components: [
           button("honeypot_p:edit", "✏️ 警告文"),
-          button("honeypot_p:post", "📌 警告文を投稿", 2, !cfg.channels.length),
+          button("honeypot_p:post", "📌 警告文を投稿・更新", 2, !cfg.channels.length),
           button("sc:home", "← 一覧に戻る"),
         ],
       },
@@ -90,15 +109,46 @@ export async function honeypotPanel(env, gid, note = "") {
   };
 }
 
-// 警告文を各チャンネルに投稿する。結果の文を返す
-async function postWarnings(env, cfg) {
-  const ok = [];
+// 警告文を各チャンネルに出す。投稿済みのものは書き換え、まだないもの(消された・未投稿)は postNew のときだけ新しく投稿する。結果の文を返す
+async function postWarnings(env, gid, cfg, { postNew = true } = {}) {
+  const posts = await getPosts(env, gid);
+  const made = [];
+  const edited = [];
   const ng = [];
+  const gone = [];
   for (const id of cfg.channels) {
-    const r = await send(env, id, { content: warningText(cfg), allowed_mentions: { parse: [] } });
-    (r.ok ? ok : ng).push(id);
+    const p = posts?.[id];
+    const body = warningMessage(cfg, p?.caught ?? 0);
+    if (p?.message_id) {
+      const r = await dc(env, `/channels/${id}/messages/${p.message_id}`, { method: "PATCH", body: JSON.stringify(body) });
+      if (r.ok) {
+        edited.push(id);
+        continue;
+      }
+      if (r.status !== 404) {
+        ng.push(id);
+        continue;
+      }
+    }
+    if (!postNew) {
+      if (p?.message_id) gone.push(id);
+      continue;
+    }
+    const r = await send(env, id, body);
+    if (!r.ok) {
+      ng.push(id);
+      continue;
+    }
+    made.push(id);
+    if (posts) await setPost(env, gid, id, (await r.json()).id);
   }
-  return [ok.length ? `✅ 警告文を投稿しました: ${C(ok)}` : "", ng.length ? `⚠️ 投稿できませんでした: ${C(ng)}(botの「メッセージを送信」権限を確認してください)` : ""]
+  return [
+    made.length ? `✅ 警告文を投稿しました: ${C(made)}` : "",
+    edited.length ? `✅ 投稿済みの警告文を書き換えました: ${C(edited)}` : "",
+    gone.length ? `⚠️ 投稿済みの警告文が見つかりませんでした(削除された可能性): ${C(gone)}。「📌 警告文を投稿・更新」で投稿し直せます。` : "",
+    ng.length ? `⚠️ 投稿・書き換えができませんでした: ${C(ng)}(botの「メッセージを送信」「埋め込みリンク」権限を確認してください)` : "",
+    !posts && made.length ? NO_D1 : "",
+  ]
     .filter(Boolean)
     .join("\n");
 }
@@ -118,7 +168,7 @@ export async function setupHoneypot(i, env) {
     cfg.channels = [(await r.json()).id];
   }
   if (await saveHc(env, gid, cfg)) await pokeGateway(env);
-  return [`✅ ハニーポットのチャンネル ${C(cfg.channels)} を設定しました(処分: ${actionOf(cfg.action).label})。`, await postWarnings(env, cfg), `※ ${GATEWAY_NOTE}`].join("\n");
+  return [`✅ ハニーポットのチャンネル ${C(cfg.channels)} を設定しました(処分: ${actionOf(cfg.action).label})。`, await postWarnings(env, gid, cfg), `※ ${GATEWAY_NOTE}`].join("\n");
 }
 
 // ---------- 操作 ----------
@@ -130,34 +180,53 @@ export async function handlePanel(i, env, ctx) {
   const id = i.data.custom_id;
   const v = i.data.values ?? [];
   const cfg = await loadHc(env, gid);
-  const set = async (patch, note = "") => {
-    if (await saveHc(env, gid, { ...cfg, ...patch })) ctx.waitUntil(pokeGateway(env)); // 対象チャンネルの変更をすぐGatewayに伝える
-    return update(env, gid, note);
+  // 保存する。rewrite: 投稿済みの警告文も書き換える(時間がかかるので、先に「変更なし」で応答して、あとからパネルを書き換える)
+  const set = async (patch, note = "", { rewrite = false } = {}) => {
+    const next = { ...cfg, ...patch };
+    if (await saveHc(env, gid, next)) ctx.waitUntil(pokeGateway(env)); // 対象チャンネルの変更をすぐGatewayに伝える
+    if (!rewrite) return update(env, gid, note);
+    ctx.waitUntil(
+      (async () => {
+        const done = await postWarnings(env, gid, next, { postNew: false });
+        await editOriginal(i, await honeypotPanel(env, gid, [note, done].filter(Boolean).join("\n")));
+      })()
+    );
+    return json({ type: 6 });
   };
 
   switch (id) {
     case "honeypot_p:channels":
-      return set({ channels: v.slice(0, MAX_CHANNELS) }, v.length ? "「📌 警告文を投稿」で、各チャンネルに警告文を送ってください。" : "");
+      return set({ channels: v.slice(0, MAX_CHANNELS) }, v.length ? "「📌 警告文を投稿・更新」で、まだのチャンネルに警告文を送ってください。" : "");
     case "honeypot_p:action":
-      return set({ action: actionOf(v[0]).value });
+      return set({ action: actionOf(v[0]).value }, "", { rewrite: true });
     case "honeypot_p:exempt":
       return set({ exemptRoles: v });
     case "honeypot_p:dm":
       return set({ dm: !cfg.dm });
+    case "honeypot_p:delete":
+      // 「処分しない」のときは警告文の {action} が変わるので書き換える
+      return set({ deleteMessage: !cfg.deleteMessage }, "", { rewrite: actionOf(cfg.action).kind === "delete" });
+    case "honeypot_p:counter":
+      return set({ counter: !cfg.counter }, "", { rewrite: true });
     case "honeypot_p:edit":
       return json({
         type: 9,
         data: {
           custom_id: "honeypot_m:edit",
           title: "警告文",
-          components: [label("警告文({action} は処分の名前になります)", textInput("warning", { style: 2, value: cfg.warning, max: 1500 }))],
+          components: [
+            label("タイトル", textInput("title", { value: cfg.warningTitle, max: 256 })),
+            label("本文({action} は処分の名前になります)", textInput("warning", { style: 2, value: cfg.warning, max: 1500 })),
+          ],
         },
       });
-    case "honeypot_m:edit":
-      return set({ warning: str(modalValues(i).warning) || cfg.warning }, "保存しました。投稿済みの警告文は変わらないので、「📌 警告文を投稿」で送り直してください。");
+    case "honeypot_m:edit": {
+      const m = modalValues(i);
+      return set({ warningTitle: str(m.title) || cfg.warningTitle, warning: str(m.warning) || cfg.warning }, "保存しました。", { rewrite: true });
+    }
     case "honeypot_p:post":
       if (!cfg.channels.length) return update(env, gid, "⚠️ 先にチャンネルを選んでください。");
-      ctx.waitUntil((async () => editOriginal(i, await honeypotPanel(env, gid, await postWarnings(env, cfg))))());
+      ctx.waitUntil((async () => editOriginal(i, await honeypotPanel(env, gid, await postWarnings(env, gid, cfg))))());
       return json({ type: 6 });
     default:
       return reply("未対応の操作です。");
