@@ -2,6 +2,7 @@
 // KV: ticket:cfg:<guild> = 設定
 import { dc } from "../../lib/discord.js";
 import { str, colorOf, label, textInput, modalValues, appearanceModal } from "../../lib/ui.js";
+import { TALK, BOT_POST } from "../../lib/special.js";
 
 export { str, colorOf, label, textInput, modalValues };
 
@@ -15,6 +16,8 @@ export const DEFAULTS = {
   cooldownMin: 5,
   maxOpen: 1,
   useFile: true,
+  posts: [], // 送信済みのチケット作成パネル [{ c: チャンネルID, m: メッセージID }](文面を変えたら書き換える。lib/posted.js)
+  permsChannels: [], // 権限を自動設定したチャンネル(次からは人の投稿があっても設定し直す)
   panel: { title: "おらチケット開けっ、チケット開けんだよホラ", description: "下のボタンからチケットを作成できるゾ\n無駄なチケット作成はやめてくれよ...(絶望)", color: "#5865F2", button: "チケットを作る", image: "" },
   form: {
     modalTitle: "チケットを作成",
@@ -46,6 +49,13 @@ export async function findMissing(env, gid, cfg) {
   if (roles?.ok) staff = !(await roles.json()).some((r) => r.id === cfg.staffRoleId);
   return { category: cat?.status === 404, log: log?.status === 404, staff };
 }
+
+// チケット作成パネルを置くチャンネルの権限(lib/special.js): 誰も発言できない(見られる人はそのまま)
+export const channelRules = (gid, appId) => [
+  { id: appId, type: 1, allow: BOT_POST },
+  { id: gid, type: 0, deny: TALK },
+];
+export const RULES_TEXT = "誰も発言できない(ボタンを押すだけ)";
 
 export function panelMessage(cfg) {
   const p = cfg.panel;
