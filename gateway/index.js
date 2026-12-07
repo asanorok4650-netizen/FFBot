@@ -187,6 +187,47 @@ client.on("shardReady", (id) => requestCatchup(`shard ${id} 接続`));
 client.on("shardDisconnect", (e, id) => console.warn(`shard ${id} 切断 code=${e.code}`));
 client.on("error", (e) => console.error("client error:", e));
 
+// ---- 接続できないときの原因調査 ----
+// ログインが止まったまま(ログイン失敗も接続も出ない)になるのは、多くはDiscordのレート制限(Renderの共有IPがまとめて制限されることがある)。
+// 最後に起きたことを覚えておき、ログと /health(/gateway check)に出す
+let lastIssue = null;
+const issue = (msg) => {
+  lastIssue = { at: new Date().toISOString(), msg };
+  console.warn(msg);
+};
+client.rest.on("rateLimited", (r) => issue(`REST レート制限: ${r.method} ${r.route} ${r.timeToReset}ms待ち (global=${r.global}, limit=${r.limit})`));
+client.on("invalidated", () => issue("セッションが無効になりました"));
+client.on("shardError", (e, id) => issue(`shard ${id} エラー: ${e.message}`));
+client.on("shardReconnecting", (id) => console.warn(`shard ${id} 再接続中`));
+client.on("shardResume", (id, n) => console.log(`shard ${id} 再開 (${n}件)`));
+// 接続までの経過(ハートビートの記録は多いので除く)。接続できるまでだけ出す
+client.on("debug", (m) => {
+  if (!client.isReady() && !/heartbeat|token/i.test(m)) console.log(`[debug] ${m}`);
+});
+
+// 起動時に、このサーバー(RenderのIP)からDiscord APIを呼べるか確認する。429ならIPごと制限されている
+async function probeDiscord() {
+  try {
+    const r = await fetch("https://discord.com/api/v10/gateway/bot", { headers: { Authorization: `Bot ${DISCORD_TOKEN}` }, signal: AbortSignal.timeout(10_000) });
+    const text = await r.text();
+    if (r.ok) {
+      const b = JSON.parse(text);
+      const s = b.session_start_limit ?? {};
+      console.log(`Discord API: OK / 接続の残り回数 ${s.remaining}/${s.total} (リセットまで${Math.round((s.reset_after ?? 0) / 60000)}分)`);
+      if (s.remaining === 0) issue(`接続の上限(1日${s.total}回)に達しています。${Math.round((s.reset_after ?? 0) / 60000)}分後まで接続できません`);
+    } else if (r.status === 429) {
+      const cf = /cloudflare|1015/i.test(text);
+      issue(`Discord API 429: ${cf ? "RenderのIPがCloudflareに一時的に遮断されています(Renderで再デプロイしてIPを変えると直ることがある)" : `レート制限 retry-after=${r.headers.get("retry-after")}s`}`);
+    } else if (r.status === 401) {
+      issue("Discord API 401: DISCORD_TOKENが無効です");
+    } else {
+      issue(`Discord API ${r.status}: ${text.slice(0, 200)}`);
+    }
+  } catch (e) {
+    issue(`Discord APIに接続できません: ${e.message}`);
+  }
+}
+
 // ---- /health: Cloudflare Cronからのpingでスリープを防ぐ。状態確認にも使う ----
 // /health?deep=1 は、Render → Worker(シークレット認証)も試して結果を返す(/gateway check コマンド用)
 let lastDeep = { at: 0, result: null };
@@ -213,7 +254,7 @@ http
   .createServer(async (req, res) => {
     const u = new URL(req.url, "http://localhost");
     if (u.pathname === "/health") {
-      const body = { ok: true, ready: client.isReady(), uptimeSec: Math.round(process.uptime()), wsPing: client.ws.ping };
+      const body = { ok: true, ready: client.isReady(), uptimeSec: Math.round(process.uptime()), wsPing: client.ws.ping, issue: lastIssue };
       if (u.searchParams.get("deep") === "1") body.worker = await pingWorker();
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
@@ -257,6 +298,7 @@ process.on("SIGTERM", async () => {
   process.exit(0);
 });
 
+probeDiscord();
 client.login(DISCORD_TOKEN).catch((e) => {
   console.error("ログイン失敗:", e.message);
   process.exit(1);
