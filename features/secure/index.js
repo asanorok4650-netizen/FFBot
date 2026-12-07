@@ -2,6 +2,7 @@
 //   /secure panel  … モジュールの一覧(導入状況・おまかせ導入・編集パネルへの移動)と、セキュリティログの送信先
 //   /secure ticket … チケットの編集パネル(features/ticket/panel.js)
 //   /secure verify … 認証の編集パネル(features/verify/panel.js)
+//   /secure lockdown … ロックダウンの編集パネル(features/lockdown/panel.js)
 // モジュールを増やすときは MODULES に1つ足し、編集パネルの「← 一覧に戻る」ボタンを sc:home にする
 // custom_id: sc:home(一覧) / sc:mod(モジュールを選ぶ) / sc:log(ログの送信先) / sc:setup:<モジュール>(おまかせ導入)
 import { editOriginal } from "../../lib/discord.js";
@@ -10,6 +11,7 @@ import { noteEmbed } from "../../lib/ui.js";
 import { loadSecure, saveSecure } from "./store.js";
 import { ticketPanel, ticketSummary, setupTicket } from "../ticket/panel.js";
 import { verifyPanel, verifySummary, setupVerify } from "../verify/panel.js";
+import { lockdownPanel, lockdownSummary } from "../lockdown/panel.js";
 
 export { command } from "./command.js";
 export const prefix = "sc:";
@@ -37,10 +39,18 @@ const MODULES = [
     open: (env, gid, note) => verifyPanel(env, gid, note),
     setup: setupVerify,
   },
+  {
+    key: "lockdown",
+    name: "ロックダウン",
+    emoji: "🚨",
+    description: "緊急時に全チャンネルの送信を一括で停止・復元",
+    summary: lockdownSummary,
+    open: (env, gid, note) => lockdownPanel(env, gid, note),
+    // 導入作業はいらない(setup なし)
+  },
 ];
 // 準備中のモジュール(一覧に表示だけする)
 const PLANNED = [
-  { emoji: "🚨", name: "ロックダウン", text: "緊急時に全チャンネルの送信を一括で停止・復元" },
   { emoji: "🍯", name: "ハニーポット", text: "書き込んだ人を自動で処分する罠チャンネル" },
 ];
 
@@ -51,7 +61,7 @@ async function home(env, gid, note = "") {
     ...MODULES.map((m, n) => ({ name: `${m.emoji} ${m.name}`, value: sums[n].text })),
     ...PLANNED.map((m) => ({ name: `${m.emoji} ${m.name}`, value: `🕓 準備中 — ${m.text}` })),
   ];
-  const notInstalled = MODULES.filter((m, n) => !sums[n].ready);
+  const notInstalled = MODULES.filter((m, n) => m.setup && !sums[n].ready);
   return {
     embeds: [
       {

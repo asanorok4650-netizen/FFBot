@@ -15,7 +15,15 @@ export default {
     if (env.GATEWAY_HEALTH_URL && new Date(event.scheduledTime).getUTCMinutes() % 5 === 0) {
       ctx.waitUntil(fetch(env.GATEWAY_HEALTH_URL, { signal: AbortSignal.timeout(30000) }).catch(() => {}));
     }
-    for (const f of features) await f.scheduled?.(env);
+    // Discord APIの呼び出し回数(サブリクエスト)の残りを、機能どうしで分け合う(無料枠は1回50件まで)。features の順に使う
+    const budget = { left: Number(env.SUBREQUEST_BUDGET) || 35 };
+    for (const f of features) {
+      try {
+        await f.scheduled?.(env, budget);
+      } catch (e) {
+        console.error(e);
+      }
+    }
   },
 
   async fetch(req, env, ctx) {

@@ -176,7 +176,7 @@ const slotOf = (gid, n) => [...gid].reduce((a, ch) => a + ch.charCodeAt(0), 0) %
 // 待機中のサーバーの通知は、毎分判定する(Discord APIを使うのは通知を送るときだけ)。
 // Workers 無料枠のサブリクエスト上限(1回50件)に収まるよう、Discord APIの呼び出しは budget で打ち切る。
 // 毎分の開始位置をずらして、打ち切られたサーバーも次の分で処理されるようにする。
-export async function runCron(env, { forcePoll = false } = {}) {
+export async function runCron(env, { forcePoll = false, budget = { left: Number(env.SUBREQUEST_BUDGET) || 35 } } = {}) {
   const now = Date.now();
   const cfg = await loadCfg(env);
   const st = await loadState(env);
@@ -190,7 +190,6 @@ export async function runCron(env, { forcePoll = false } = {}) {
   }
 
   const ids = Object.keys(cfg);
-  const budget = { left: Number(env.SUBREQUEST_BUDGET) || 35 };
   const start = ids.length ? Math.floor(now / 60_000) % ids.length : 0;
   const every = Math.max(1, Math.floor(Number(env.POLL_EVERY_MIN)) || DEFAULT_POLL_EVERY_MIN);
   const minute = Math.floor(now / 60_000);

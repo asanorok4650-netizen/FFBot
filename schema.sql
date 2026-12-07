@@ -1,6 +1,6 @@
 -- bump状態のテーブル(D1: ffbot)。サーバー×ボードごとに1行
 -- 新規作成: wrangler d1 execute ffbot --remote --file=schema.sql
--- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql、004-rr-dashboard.sql)
+-- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql、004-rr-dashboard.sql、005-lockdown.sql)
 -- phase: watching(bump待ち) / cooldown(通知待ち) / notifying(通知を送信中。claimed_at から2分たつと別の呼び出しが取り直せる)
 -- last_seen: この時刻より後のbumpだけを拾う基準(ms) / bumped_at: 直近のbump時刻(ms) / claimed_at: 通知の送信権を取った時刻(ms)
 CREATE TABLE IF NOT EXISTS bump_state (
@@ -70,4 +70,32 @@ CREATE TABLE IF NOT EXISTS cr_sessions (
   roles      TEXT NOT NULL DEFAULT '[]',
   mode       TEXT,
   updated_at INTEGER NOT NULL
+);
+
+-- /secure lockdown
+-- lockdown_state:    サーバーごとの状態。status: idle(通常) / locking(ロック中の処理を進めている) / locked(ロック中) / unlocking(解除の処理を進めている)
+--                    bits: ロックで拒否した権限(10進数の文字列。解除時はこの権限だけを元に戻す) / announce: 各チャンネルにお知らせを投稿するか
+--                    lease_until: 処理中の目印(cronと操作が同時に同じサーバーを処理しないように。この時刻を過ぎたら別の呼び出しが取れる)
+-- lockdown_channels: 対象チャンネルごとの、ロック前の @everyone の権限の上書き(had_ow: 上書きがあったか / prev_allow・prev_deny: 10進数の文字列)
+--                    state: pending(未処理) / locked(ロック済み) / restored(元に戻した) / failed(ロックに失敗) / stuck(元に戻せなかった) / gone(チャンネルが消えた) / skipped(ロック前に解除された)
+CREATE TABLE IF NOT EXISTS lockdown_state (
+  guild_id    TEXT PRIMARY KEY,
+  status      TEXT    NOT NULL DEFAULT 'idle',
+  bits        TEXT    NOT NULL DEFAULT '0',
+  announce    INTEGER NOT NULL DEFAULT 0,
+  reason      TEXT,
+  actor       TEXT,
+  started_at  INTEGER,
+  updated_at  INTEGER,
+  lease_until INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS lockdown_channels (
+  guild_id   TEXT    NOT NULL,
+  channel_id TEXT    NOT NULL,
+  had_ow     INTEGER NOT NULL,
+  prev_allow TEXT    NOT NULL,
+  prev_deny  TEXT    NOT NULL,
+  state      TEXT    NOT NULL DEFAULT 'pending',
+  PRIMARY KEY (guild_id, channel_id)
 );
