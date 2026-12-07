@@ -7,6 +7,7 @@
 //   5. パネルを送るチャンネル(選ぶとすぐ送信)
 import { dc, send, editOriginal } from "../../lib/discord.js";
 import { json, reply, isAdmin } from "../../lib/interactions.js";
+import { appearanceOf, noteEmbed } from "../../lib/ui.js";
 import { PERM, loadTc, saveTc, str, label, textInput, modalValues, findMissing, panelMessage, panelModal, formModal } from "./config.js";
 
 const NO_PERM = "この操作には「管理者」権限が必要です。";
@@ -50,7 +51,7 @@ export async function ticketPanel(env, gid, note = "", { check = false } = {}) {
         color: COLOR,
         footer: { text: "メニューの選択を外すと未設定に戻ります。文面を変えたら、パネルを送り直すと反映されます。" },
       },
-      ...(note ? [{ description: note.slice(0, 1000), color: note.includes("⚠️") || note.includes("❌") ? 0xed4245 : 0x57f287 }] : []),
+      ...noteEmbed(note),
     ],
     components: [
       { type: 1, components: [{ type: 8, custom_id: "ticket_p:cat", placeholder: "📁 チケットを作るカテゴリ", min_values: 0, max_values: 1, channel_types: [4], ...def(cfg.categoryId, "channel", gone.category) }] },
@@ -160,10 +161,7 @@ export async function handlePanel(i, env, ctx) {
       return set({ cooldownMin: cd, maxOpen: mo }, "保存しました。");
     }
     case "ticket_edit_panel": {
-      const m = modalValues(i);
-      const image = str(m.image);
-      const panel = { title: str(m.title), description: str(m.description), color: str(m.color), button: str(m.button), image: image.startsWith("http") ? image : "" };
-      return set({ panel }, "保存しました。すでに送ったパネルは変わらないので、反映するには下のメニューでもう一度送ってください。");
+      return set({ panel: appearanceOf(i) }, "保存しました。すでに送ったパネルは変わらないので、反映するには下のメニューでもう一度送ってください。");
     }
     case "ticket_edit_form": {
       const m = modalValues(i);

@@ -3,6 +3,8 @@
 //   ・排他ロールグループ: 同じグループのロールは1つだけ持てる。最後に取ったものを残し、以前のものは外す
 // リアクションの検知はGateway(Render)→ realtime.js、保存はD1(store.js)。ダッシュボードの選択中の内容は rr_sessions に一時保存する
 import { dc, editOriginal } from "../../lib/discord.js";
+import { pokeGateway } from "../../lib/gateway.js";
+import { roleProblems } from "../../lib/roles.js";
 import { json, reply, canManage } from "../../lib/interactions.js";
 import { parseEmoji } from "./emoji.js";
 import {
@@ -33,18 +35,6 @@ const NEW = "__new__";
 // Gateway(Render)が転送前の絞り込みに使う一覧: { messageIds: [...] }(割り当てがあるメッセージだけ転送すれば足りる)
 export async function gatewayTargets(env) {
   return { messageIds: await panelMessageIds(env) };
-}
-
-// Gatewayに一覧の取り直しを頼む(設定を変えた直後から反応するように。失敗しても、Gateway側が定期的に取り直す)
-async function pokeGateway(env) {
-  if (!env.GATEWAY_HEALTH_URL || !env.GATEWAY_SECRET) return;
-  try {
-    await fetch(new URL("/refresh", env.GATEWAY_HEALTH_URL), {
-      method: "POST",
-      headers: { authorization: `Bearer ${env.GATEWAY_SECRET}` },
-      signal: AbortSignal.timeout(10_000),
-    });
-  } catch {}
 }
 
 // ---------- 小さな道具 ----------
@@ -79,26 +69,6 @@ function modalValue(i) {
     if (c?.custom_id === "v") return String(c.value ?? "").trim();
   }
   return "";
-}
-
-// 指定したロールを付与・削除できるか調べる。errors は設定できない理由、warns は設定はできるが動かない理由
-async function roleProblems(env, gid, ids) {
-  if (!ids.length) return { errors: [], warns: [] };
-  const [rr, mr] = await Promise.all([dc(env, `/guilds/${gid}/roles`), dc(env, `/guilds/${gid}/members/${env.DISCORD_APP_ID}`)]);
-  if (!rr.ok || !mr.ok) return { errors: [], warns: ["⚠️ ロールの位置を確認できませんでした。botの「ロールの管理」権限と、botのロールの位置を確認してください。"] };
-  const roles = new Map((await rr.json()).map((r) => [r.id, r]));
-  const me = await mr.json();
-  const top = Math.max(0, ...me.roles.map((id) => roles.get(id)?.position ?? 0));
-  const errors = [];
-  const warns = [];
-  for (const id of ids) {
-    const r = roles.get(id);
-    if (!r) errors.push(`<@&${id}> が見つかりません。`);
-    else if (id === gid) errors.push("@everyone は指定できません。");
-    else if (r.managed) errors.push(`<@&${id}> はbotや連携サービスが管理するロールなので、付与・削除できません。`);
-    else if (r.position >= top) warns.push(`⚠️ <@&${id}> はbotのロールと同じか上にあるため、付与・削除できません。サーバー設定 → ロール で、botのロールを上に移動してください。`);
-  }
-  return { errors, warns };
 }
 
 // ---------- ダッシュボードの見た目 ----------

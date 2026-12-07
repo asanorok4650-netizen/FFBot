@@ -1,12 +1,15 @@
 // /secure カテゴリ: サーバーのセキュリティ設定をまとめる(要「管理者」権限)
 //   /secure panel  … モジュールの一覧(導入状況・おまかせ導入・編集パネルへの移動)と、セキュリティログの送信先
 //   /secure ticket … チケットの編集パネル(features/ticket/panel.js)
+//   /secure verify … 認証の編集パネル(features/verify/panel.js)
 // モジュールを増やすときは MODULES に1つ足し、編集パネルの「← 一覧に戻る」ボタンを sc:home にする
 // custom_id: sc:home(一覧) / sc:mod(モジュールを選ぶ) / sc:log(ログの送信先) / sc:setup:<モジュール>(おまかせ導入)
 import { editOriginal } from "../../lib/discord.js";
 import { json, reply, isAdmin } from "../../lib/interactions.js";
+import { noteEmbed } from "../../lib/ui.js";
 import { loadSecure, saveSecure } from "./store.js";
 import { ticketPanel, ticketSummary, setupTicket } from "../ticket/panel.js";
+import { verifyPanel, verifySummary, setupVerify } from "../verify/panel.js";
 
 export { command } from "./command.js";
 export const prefix = "sc:";
@@ -25,10 +28,18 @@ const MODULES = [
     open: (env, gid, note, { check = true } = {}) => ticketPanel(env, gid, note, { check }),
     setup: setupTicket,
   },
+  {
+    key: "verify",
+    name: "認証",
+    emoji: "🔐",
+    description: "ボタン・計算問題・コード入力で認証してロールを付与",
+    summary: verifySummary,
+    open: (env, gid, note) => verifyPanel(env, gid, note),
+    setup: setupVerify,
+  },
 ];
 // 準備中のモジュール(一覧に表示だけする)
 const PLANNED = [
-  { emoji: "🔐", name: "認証(verify)", text: "ボタン・計算問題・コード入力で認証してロールを付与" },
   { emoji: "🚨", name: "ロックダウン", text: "緊急時に全チャンネルの送信を一括で停止・復元" },
   { emoji: "🍯", name: "ハニーポット", text: "書き込んだ人を自動で処分する罠チャンネル" },
 ];
@@ -53,7 +64,7 @@ async function home(env, gid, note = "") {
         color: COLOR,
         fields,
       },
-      ...(note ? [{ description: note.slice(0, 1000), color: note.includes("⚠️") || note.includes("❌") ? 0xed4245 : 0x57f287 }] : []),
+      ...noteEmbed(note),
     ],
     components: [
       {
