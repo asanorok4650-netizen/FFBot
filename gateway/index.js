@@ -12,6 +12,7 @@ const {
   WORKER_URL, // 例: https://ffbot.<account>.workers.dev (末尾スラッシュなし)
   GATEWAY_SECRET, // Worker側の GATEWAY_SECRET と同じ値
   ENABLE_MESSAGE_CONTENT, // "1" でMESSAGE_CONTENT特権インテントを要求する(②のbump検知で必要)
+  ENABLE_GUILD_MEMBERS, // "1" でGUILD_MEMBERS特権インテントを要求する(/secure verify の参加時の未認証ロールで必要。Developer PortalでServer Members Intentを有効にしてから)
   PORT = "10000",
 } = process.env;
 
@@ -27,6 +28,9 @@ const BOARD_BY_BOT = new Map(BOARDS.map((b) => [b.botId, b]));
 // GuildMessageReactions: リアクションロール(/rr)のリアクション検知用(特権インテントではない)
 const intents = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMessageReactions];
 if (ENABLE_MESSAGE_CONTENT === "1") intents.push(GatewayIntentBits.MessageContent);
+// GuildMembers: メンバーの参加(GUILD_MEMBER_ADD)の検知用。特権インテントなので、Portalで有効にしないまま要求すると接続できない
+const MEMBERS = ENABLE_GUILD_MEMBERS === "1";
+if (MEMBERS) intents.push(GatewayIntentBits.GuildMembers);
 
 const client = new Client({
   intents,
@@ -80,6 +84,7 @@ const REFRESH_MS = 5 * 60_000;
 const MISS_REFRESH_MS = 60_000;
 let targets = null; // { [guildId]: { channelId, botIds } }
 let rrMessages = null; // Set<message_id>: リアクションロールを割り当てたメッセージ
+let verifyGuilds = null; // Set<guild_id>: 参加時に未認証ロールを付けるサーバー(/secure verify)
 let lastRefresh = 0;
 let refreshing = null;
 
@@ -95,6 +100,7 @@ function refreshTargets() {
         const body = await res.json();
         targets = body.bump ?? {};
         rrMessages = new Set(body.rr?.messageIds ?? []);
+        verifyGuilds = new Set(body.verify?.guildIds ?? []);
       } else console.error(`targets応答 ${res.status}`);
     } catch (e) {
       console.error("targets取得失敗:", e.message);
@@ -178,6 +184,18 @@ client.on("raw", async (p) => {
   });
 });
 
+// ---- 認証(/secure verify): 参加時に未認証ロールを付けるサーバーの参加だけ転送する ----
+client.on("raw", async (p) => {
+  if (p.t !== "GUILD_MEMBER_ADD") return;
+  const d = p.d;
+  if (!d?.guild_id || !d.user?.id || d.user.bot) return;
+  if (verifyGuilds && !verifyGuilds.has(d.guild_id)) {
+    if (Date.now() - lastRefresh > MISS_REFRESH_MS) await refreshTargets();
+    if (verifyGuilds && !verifyGuilds.has(d.guild_id)) return;
+  }
+  await send({ type: "MEMBER_ADD", guild_id: d.guild_id, user_id: d.user.id, bot: Boolean(d.user.bot) });
+});
+
 client.once("clientReady", (c) => {
   console.log(`Gateway接続: ${c.user.tag} / ${c.guilds.cache.size} servers`);
   requestCatchup("起動");
@@ -251,6 +269,9 @@ async function start() {
   waitUntil = 0;
   client.login(DISCORD_TOKEN).catch((e) => {
     console.error("ログイン失敗:", e.message);
+    if (/disallowed intents/i.test(e.message)) {
+      console.error("→ Developer Portal(Bot → Privileged Gateway Intents)で、ENABLE_MESSAGE_CONTENT / ENABLE_GUILD_MEMBERS に対応するIntentを有効にするか、その環境変数を外してください");
+    }
     process.exit(1);
   });
 }
@@ -281,7 +302,7 @@ http
   .createServer(async (req, res) => {
     const u = new URL(req.url, "http://localhost");
     if (u.pathname === "/health") {
-      const body = { ok: true, ready: client.isReady(), uptimeSec: Math.round(process.uptime()), wsPing: client.ws.ping, issue: lastIssue };
+      const body = { ok: true, ready: client.isReady(), uptimeSec: Math.round(process.uptime()), wsPing: client.ws.ping, issue: lastIssue, members: MEMBERS };
       if (u.searchParams.get("deep") === "1") body.worker = await pingWorker();
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(body));

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-FFBot is a Discord bot running as a single **Cloudflare Worker** (`worker.js`, plain ES modules, no build step, no npm dependencies) plus an optional always-on **Gateway relay** (`gateway/`, Node + discord.js, hosted on Render). Features: bump reminders for listing sites (ディス速 / DCafe / DISBOARD), a `/secure` hub of security modules (tickets today; verify / lockdown / honeypot planned), reaction roles (`/rr`), channel permission templates (`/channelrole`), permission simulator (`/permsim`), and a gateway status command. All user-facing text, comments, commit messages and the README are in Japanese — keep that convention.
+FFBot is a Discord bot running as a single **Cloudflare Worker** (`worker.js`, plain ES modules, no build step, no npm dependencies) plus an optional always-on **Gateway relay** (`gateway/`, Node + discord.js, hosted on Render). Features: bump reminders for listing sites (ディス速 / DCafe / DISBOARD), a `/secure` hub of security modules (tickets, verify; lockdown / honeypot planned), reaction roles (`/rr`), channel permission templates (`/channelrole`), permission simulator (`/permsim`), and a gateway status command. All user-facing text, comments, commit messages and the README are in Japanese — keep that convention.
 
 ## Commands
 
@@ -15,7 +15,7 @@ There is no test suite, linter, or bundler.
 - Register slash commands (only needed when a `command.js` changes): `DISCORD_TOKEN=... DISCORD_APP_ID=... npm run register` — also available as the manual GitHub Action "Register Discord commands"
 - New D1 database: `wrangler d1 execute ffbot --remote --file=schema.sql`
 - Existing D1 database: apply unapplied files in `migrations/` in order (`--file=migrations/00N-*.sql`). When changing the schema, update **both** `schema.sql` and add a new numbered migration (and the list in `schema.sql`'s header comment).
-- Gateway locally: `npm install --prefix gateway && node gateway/index.js` from the **repo root** (it imports `features/bump/boards.js` and `lib/discord.js`). Needs `DISCORD_TOKEN`, `WORKER_URL`, `GATEWAY_SECRET`, optional `ENABLE_MESSAGE_CONTENT=1`.
+- Gateway locally: `npm install --prefix gateway && node gateway/index.js` from the **repo root** (it imports `features/bump/boards.js` and `lib/discord.js`). Needs `DISCORD_TOKEN`, `WORKER_URL`, `GATEWAY_SECRET`, optional `ENABLE_MESSAGE_CONTENT=1` / `ENABLE_GUILD_MEMBERS=1` (privileged intents: setting one without enabling it in the Developer Portal makes login fail).
 
 Worker env: `DISCORD_TOKEN` (secret), `DISCORD_PUBLIC_KEY`, `DISCORD_APP_ID`, optional `SUBREQUEST_BUDGET` (default 35, for the free-tier 50 subrequest limit per invocation), `GATEWAY_SECRET`, `GATEWAY_HEALTH_URL`. Bindings: `KV` and `DB` (D1 `ffbot`).
 
@@ -24,7 +24,7 @@ Worker env: `DISCORD_TOKEN` (secret), `DISCORD_PUBLIC_KEY`, `DISCORD_APP_ID`, op
 ### Feature plug-in model
 `worker.js` only routes; each feature lives in `features/<name>/` and is registered by one line in `features/index.js`. A feature module's `index.js` exports:
 
-- `command` — slash command definition (spread `base` from `lib/command.js`: Manage Guild only, guild-only). Optional: `ticket` has none (its settings live under `/secure ticket`; it only handles `ticket_` components)
+- `command` — slash command definition (spread `base` from `lib/command.js`: Manage Guild only, guild-only). Optional: `ticket` and `verify` have none (their settings live under `/secure`; they only handle `ticket_` / `verify_` components). A command-less feature with `gatewayTargets` must also export `key` (its name in `/internal/targets`)
 - `handleCommand(i, env, ctx)` — routed by `i.data.name`
 - `prefix` + `handleComponent(i, env, ctx)` — buttons/selects/modals routed by `custom_id.startsWith(prefix)`; prefixes must be unique (`ticket_`, `rr:`, `cr:`, `ps:` …)
 - `scheduled(env)` — called every minute by cron (features run sequentially)
@@ -48,7 +48,7 @@ Board definitions (bot ID, keyword, cooldown, command mention) live in `features
 The Worker cron also pings `GATEWAY_HEALTH_URL` every 5 min to keep the Render free instance awake.
 
 ### /secure modules
-`features/secure/index.js` is a hub (`/secure panel`, admin-only via `isAdmin`) listing `MODULES`; each module supplies `summary` (one line for the overview), `open` (its edit panel) and `setup` (おまかせ導入 that creates channels/roles). A module's edit panel lives with the feature (e.g. `features/ticket/panel.js`) and uses `sc:home` for its back button. `secureLog(env, gid, embed)` in `features/secure/store.js` posts to the guild's security log channel (KV `secure:cfg:<guild>`). Keep the `ticket_` custom_id prefix stable: already-posted ticket panels depend on it.
+`features/secure/index.js` is a hub (`/secure panel`, admin-only via `isAdmin`) listing `MODULES`; each module supplies `summary` (one line for the overview), `open` (its edit panel) and `setup` (おまかせ導入 that creates channels/roles). A module's edit panel lives with the feature (e.g. `features/ticket/panel.js`) and uses `sc:home` for its back button. `secureLog(env, gid, embed)` in `features/secure/store.js` posts to the guild's security log channel (KV `secure:cfg:<guild>`). Keep the `ticket_` / `verify_` custom_id prefixes stable: already-posted panels depend on them. Shared panel/modal helpers are in `lib/ui.js`, the bot-can-manage-this-role check in `lib/roles.js`, and `pokeGateway` (ask the Gateway to refetch `/internal/targets` after a config change) in `lib/gateway.js`. verify's quiz answers are not stored: the modal custom_id carries an HMAC (keyed from `DISCORD_TOKEN`) over guild/user/expiry/answer.
 
 When adding a permission a feature needs, also add it to `PERMS` in `lib/page.js` (the invite link).
 

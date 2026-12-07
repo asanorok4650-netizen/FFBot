@@ -24,9 +24,19 @@
   - クールタイム(分)・同時に開ける数・画像添付欄、パネル(タイトル・説明・色・ボタン・画像)と起票フォーム・チケット内の文面を編集
   - 一番下のメニューでチャンネルを選ぶと、チケット作成パネルを送信
   - おまかせ導入では、カテゴリ「🎫 チケット」と非公開のログチャンネル「ticket-log」を作る
-- 認証(verify)・ロックダウン・ハニーポットは準備中
+- `/secure verify` 認証の編集パネルを開く
+  - 認証後に付与するロール(最大5)と、未認証ロール(参加時に付与・認証時に解除)をメニューで選ぶ
+  - 方式: ボタンのみ / 計算問題(足し算・引き算)/ コード入力(6文字)。問題は5分で期限切れ
+  - アカウント作成から指定日数未満の人は認証させない(0で制限なし)
+  - 認証パネル(タイトル・説明・色・ボタン・画像)を編集して、一番下のメニューで送信
+  - 参加時に未認証ロールを付与するには Gateway(Render)が必要。Developer Portal で **Server Members Intent** を有効にしてから、Renderの環境変数 `ENABLE_GUILD_MEMBERS=1` を設定する(`/gateway check` で確認できる)
+  - 未認証の人から他のチャンネルを隠すのは、各チャンネルの権限で行う(`/channelrole panel` で未認証ロールに deny を一括設定できる)
+  - おまかせ導入では、ロール「未認証」「認証済み」と、未認証の人だけが見られるチャンネル「✅認証」を作り、認証パネルを送って参加時の付与をオンにする
+- ロックダウン・ハニーポットは準備中
 
 チケットには、botに「チャンネルの管理」「チャンネルを見る」「メッセージを送信」「埋め込みリンク」「ファイルを添付」「メッセージ履歴を読む」権限が必要(管理者権限なら不要)。
+
+認証には、botに「ロールの管理」権限と、付与・解除するロールより上にあるbotのロールが必要。
 
 以前の `/ticket` コマンドは `/secure ticket` に移行した。送信済みのチケット作成パネルのボタンと、保存済みの設定はそのまま使える。
 
@@ -82,6 +92,7 @@ features/
   bump/                   /bump(入口 index.js、コマンド定義 command.js、検知・通知 notify.js、KV store.js、掲示板 boards.js)
   secure/                 /secure(入口 index.js、コマンド定義 command.js、共通設定・セキュリティログ store.js)
   ticket/                 チケット(動作 index.js、設定 config.js、/secure ticket の編集パネル panel.js)
+  verify/                 認証(動作・参加時のロール index.js、設定 config.js、/secure verify の編集パネル panel.js)
   permsim/                /permsim(入口 index.js、コマンド定義 command.js、権限の計算 core.js)
   rr/                     /rr(入口 index.js、コマンド定義 command.js、リアクション処理 realtime.js、D1 store.js、絵文字 emoji.js)
   channelrole/            /channelrole(入口 index.js、コマンド定義 command.js、権限の上書き core.js、D1 store.js)

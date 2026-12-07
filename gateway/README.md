@@ -18,6 +18,7 @@ Discord Gatewayに常時接続し、イベントをWorkerへ転送するだけ�
 - `WORKER_URL` … `https://<worker名>.<アカウント>.workers.dev`(末尾スラッシュなし)
 - `GATEWAY_SECRET` … 長いランダム文字列(Worker側と同じ値)
 - `ENABLE_MESSAGE_CONTENT` … `1`(②のbump検知から必要。Developer PortalでMessage Content Intentを有効にしてから)
+- `ENABLE_GUILD_MEMBERS` … `1`(`/secure verify` の参加時の未認証ロールで必要。Developer Portal の Bot → Privileged Gateway Intents で **Server Members Intent** を有効にしてから。有効にしないまま設定すると接続できない)
 
 ## Worker側の設定
 

@@ -1,6 +1,9 @@
 // チケットの設定(KV)と、設定から作る部品(パネル・編集モーダル)。動作(index.js)と編集パネル(panel.js)の両方から使う
 // KV: ticket:cfg:<guild> = 設定
 import { dc } from "../../lib/discord.js";
+import { str, colorOf, label, textInput, modalValues, appearanceModal } from "../../lib/ui.js";
+
+export { str, colorOf, label, textInput, modalValues };
 
 // 専用チャンネルで許可する権限: 見る・送信・埋め込み・ファイル添付・履歴を読む
 export const PERM = "117760";
@@ -31,33 +34,6 @@ export async function loadTc(env, gid) {
 }
 export const saveTc = (env, gid, cfg) => env.KV.put(cfgKey(gid), JSON.stringify(cfg));
 
-export const str = (v) => String(v ?? "").trim();
-export const colorOf = (s) => {
-  const n = parseInt(String(s).replace("#", ""), 16);
-  return Number.isNaN(n) ? 0x5865f2 : n & 0xffffff;
-};
-
-// モーダル用の部品(Label で包む形式)
-export const label = (text, component) => ({ type: 18, label: text, component });
-export const textInput = (id, { style = 1, value, required = true, max } = {}) => ({
-  type: 4,
-  custom_id: id,
-  style,
-  required,
-  ...(value ? { value } : {}),
-  ...(max ? { max_length: max } : {}),
-});
-
-// 送信されたモーダルの値を { custom_id: 値 } にする(ファイルは添付IDの配列)
-export function modalValues(i) {
-  const out = {};
-  for (const row of i.data.components ?? []) {
-    const c = row.component ?? row.components?.[0];
-    if (c) out[c.custom_id] = c.values ?? c.value;
-  }
-  return out;
-}
-
 // 設定したカテゴリ・ログチャンネル・対応ロールがまだ存在するか調べる(消えていたら true)
 export async function findMissing(env, gid, cfg) {
   const get = (path) => dc(env, path).catch(() => null);
@@ -80,23 +56,7 @@ export function panelMessage(cfg) {
 }
 
 // 今の値を入れた状態で編集モーダルを開く
-export function panelModal(cfg) {
-  const p = cfg.panel;
-  return {
-    type: 9,
-    data: {
-      custom_id: "ticket_edit_panel",
-      title: "パネルの編集",
-      components: [
-        label("タイトル", textInput("title", { value: p.title, max: 256 })),
-        label("説明文", textInput("description", { style: 2, value: p.description, max: 1000 })),
-        label("色(例 #5865F2)", textInput("color", { value: p.color, max: 7 })),
-        label("ボタンの文字", textInput("button", { value: p.button, max: 80 })),
-        label("画像URL(任意)", textInput("image", { value: p.image, required: false, max: 500 })),
-      ],
-    },
-  };
-}
+export const panelModal = (cfg) => appearanceModal("ticket_edit_panel", "パネルの編集", cfg.panel);
 
 export function formModal(cfg) {
   const f = cfg.form;

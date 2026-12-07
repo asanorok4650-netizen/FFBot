@@ -27,7 +27,7 @@ export default {
       if (!fromGateway(req, env)) return new Response("unauthorized", { status: 401 });
       const out = {};
       for (const f of features) {
-        if (f.gatewayTargets) out[f.command.name] = await f.gatewayTargets(env);
+        if (f.gatewayTargets) out[f.key ?? f.command.name] = await f.gatewayTargets(env);
       }
       return Response.json(out);
     }
