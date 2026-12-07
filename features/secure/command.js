@@ -1,0 +1,14 @@
+// /secure カテゴリのコマンド定義(scripts/register-commands.mjs が集めて登録する)
+// BAN・ロックダウンなどを扱うので、「管理者」権限(1<<3)を持つ人だけに表示する。設定はすべて編集パネルで行う
+import { base } from "../../lib/command.js";
+
+export const command = {
+  ...base,
+  name: "secure",
+  description: "サーバーのセキュリティ設定",
+  default_member_permissions: "8",
+  options: [
+    { type: 1, name: "panel", description: "セキュリティ設定の一覧を開きます(各モジュールの導入・編集)" },
+    { type: 1, name: "ticket", description: "チケット(お問い合わせ)の編集パネルを開きます" },
+  ],
+};

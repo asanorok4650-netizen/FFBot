@@ -1,6 +1,6 @@
 # FFBot (bump-notifier)
 
-ディス速・DCafe・DISBOARD のbumpを検知して、2時間後に通知するDiscord bot。Cloudflare Worker(cron毎分 + KV)で動く。複数サーバーに導入できる。チケット機能も付いている。
+ディス速・DCafe・DISBOARD のbumpを検知して、2時間後に通知するDiscord bot。Cloudflare Worker(cron毎分 + KV + D1)で動く。複数サーバーに導入できる。チケット・リアクションロール・権限設定などのサーバー管理機能も付いている。
 
 ## コマンド(要「サーバーの管理」権限)
 
@@ -11,15 +11,24 @@
 - `/bump disable` 停止して設定を削除
 - `/bump backfill [board]` 過去のbumpを探して通知を予約
 
-### /ticket カテゴリ
+### /secure カテゴリ(要「管理者」権限)
 
-- `/ticket config [category] [log] [staff] [cooldown] [max_open] [file]` 設定(何も指定しないと現在の設定を表示)
-  - `log` ログチャンネル(**必須**。閉じたときに会話ログをtxtで送ってからチャンネルを削除する)
-  - `staff` 対応ロール / `cooldown` クールタイム(分) / `max_open` 同時に開ける数 / `file` 画像添付欄
-- `/ticket edit target` パネル(タイトル・説明・色・ボタン・画像)や、起票フォーム・チケット内の文面を編集
-- `/ticket panel channel` チケット作成パネルを送信
+サーバーのセキュリティ設定をまとめたコマンド。設定はすべて編集パネル(メニュー・ボタン・入力欄)で行う。結果は実行した人にだけ見える。
 
-botには「チャンネルの管理」「チャンネルを見る」「メッセージを送信」「埋め込みリンク」「ファイルを添付」「メッセージ履歴を読む」権限が必要(管理者権限なら不要)。
+- `/secure panel` モジュールの一覧(導入状況)を開く
+  - メニューで各モジュールの編集パネルへ移動(各パネルの「← 一覧に戻る」で戻れる)
+  - **セキュリティログ**の送信先を設定(各モジュールの記録をまとめて送る)
+  - 未導入のモジュールは「おまかせで導入」ボタンで、必要なチャンネル・ロールをbotが作って導入できる
+- `/secure ticket` チケット(お問い合わせ)の編集パネルを開く
+  - カテゴリ・ログチャンネル(**必須**。閉じたときに会話ログをtxtで送ってからチャンネルを削除する)・対応ロールをメニューで選ぶ(選択を外すと未設定)
+  - クールタイム(分)・同時に開ける数・画像添付欄、パネル(タイトル・説明・色・ボタン・画像)と起票フォーム・チケット内の文面を編集
+  - 一番下のメニューでチャンネルを選ぶと、チケット作成パネルを送信
+  - おまかせ導入では、カテゴリ「🎫 チケット」と非公開のログチャンネル「ticket-log」を作る
+- 認証(verify)・ロックダウン・ハニーポットは準備中
+
+チケットには、botに「チャンネルの管理」「チャンネルを見る」「メッセージを送信」「埋め込みリンク」「ファイルを添付」「メッセージ履歴を読む」権限が必要(管理者権限なら不要)。
+
+以前の `/ticket` コマンドは `/secure ticket` に移行した。送信済みのチケット作成パネルのボタンと、保存済みの設定はそのまま使える。
 
 ### /rr カテゴリ(リアクションロール)
 
@@ -71,7 +80,8 @@ lib/                      共通部品(Discord API・署名検証・コマンド
 features/
   index.js                機能の一覧(新しい機能はここに1行足す)
   bump/                   /bump(入口 index.js、コマンド定義 command.js、検知・通知 notify.js、KV store.js、掲示板 boards.js)
-  ticket/                 /ticket(入口 index.js、コマンド定義 command.js)
+  secure/                 /secure(入口 index.js、コマンド定義 command.js、共通設定・セキュリティログ store.js)
+  ticket/                 チケット(動作 index.js、設定 config.js、/secure ticket の編集パネル panel.js)
   permsim/                /permsim(入口 index.js、コマンド定義 command.js、権限の計算 core.js)
   rr/                     /rr(入口 index.js、コマンド定義 command.js、リアクション処理 realtime.js、D1 store.js、絵文字 emoji.js)
   channelrole/            /channelrole(入口 index.js、コマンド定義 command.js、権限の上書き core.js、D1 store.js)
@@ -81,6 +91,7 @@ scripts/register-commands.mjs   各機能の command を集めて登録
 ```
 
 新しい機能を作るときは `features/<名前>/` に `command` / `handleCommand`(必要なら `prefix` / `handleComponent` / `scheduled`)を export して、`features/index.js` に足す。
+/secure のモジュールにするときは、編集パネルを作って `features/secure/index.js` の `MODULES` に足す(チケットが例)。
 
 ## 環境変数(Cloudflare ダッシュボード)
 
@@ -97,3 +108,4 @@ scripts/register-commands.mjs   各機能の command を集めて登録
 2. Discord Developer Portal の Interactions Endpoint URL に `https://<worker>/interactions` を登録
 3. `DISCORD_TOKEN=... DISCORD_APP_ID=... npm run register` でコマンドを登録(コマンドを変えたときだけ)
 4. Worker のトップページ(`/`)にある招待リンクでサーバーに追加して、`/bump setup` を実行
+   (招待リンクは全機能に必要な権限を要求する。前の招待リンクで追加したサーバーは、同じリンクで招待し直すと権限が追加される)

@@ -11,7 +11,7 @@ if (!DISCORD_TOKEN || !DISCORD_APP_ID) {
   process.exit(1);
 }
 
-const commands = features.map((f) => f.command);
+const commands = features.filter((f) => f.command).map((f) => f.command);
 
 const r = await fetch(`https://discord.com/api/v10/applications/${DISCORD_APP_ID}/commands`, {
   method: "PUT",

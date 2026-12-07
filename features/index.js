@@ -1,7 +1,7 @@
 // 機能(カテゴリ)の一覧。新しい機能は features/<名前>/ を作って、ここに1行足すだけ。
 // 各機能は次を export する:
-//   command             スラッシュコマンドの定義(登録用)
-//   handleCommand       スラッシュコマンドの処理 (i, env, ctx)
+//   command             (任意) スラッシュコマンドの定義(登録用)。ボタンだけを扱う機能(ticket)にはない
+//   handleCommand       (command があれば) スラッシュコマンドの処理 (i, env, ctx)
 //   prefix              (任意) ボタン・モーダルの custom_id の先頭
 //   handleComponent     (任意) ボタン・モーダルの処理 (i, env, ctx)
 //   scheduled           (任意) 毎分のcronで呼ばれる処理 (env)
@@ -14,5 +14,6 @@ import * as gateway from "./gateway/index.js";
 import * as rr from "./rr/index.js";
 import * as channelrole from "./channelrole/index.js";
 import * as permsim from "./permsim/index.js";
+import * as secure from "./secure/index.js";
 
-export const features = [bump, ticket, gateway, rr, channelrole, permsim];
+export const features = [bump, secure, ticket, gateway, rr, channelrole, permsim];
