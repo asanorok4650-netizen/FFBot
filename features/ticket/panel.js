@@ -3,11 +3,13 @@
 //
 // パネルの部品(最大5行):
 //   1. カテゴリ  2. ログチャンネル  3. 対応ロール   … 選択を外すと未設定に戻る
+//      対応ロールを変えると、ticket-log と開いているチケットの閲覧権限も付け替える(staff.js)
 //   4. [クールタイム・同時数] [画像欄] [パネルの文面] [フォームの文面] [← 一覧に戻る]
 //   5. パネルを送るチャンネル(選ぶとすぐ送信)
 import { dc, send, editOriginal } from "../../lib/discord.js";
 import { json, reply, isAdmin } from "../../lib/interactions.js";
 import { appearanceOf, noteEmbed } from "../../lib/ui.js";
+import { syncStaffRole } from "./staff.js";
 import { PERM, loadTc, saveTc, str, label, textInput, modalValues, findMissing, panelMessage, panelModal, formModal } from "./config.js";
 
 const NO_PERM = "この操作には「管理者」権限が必要です。";
@@ -141,8 +143,25 @@ export async function handlePanel(i, env, ctx) {
       return set({ categoryId: v[0] ?? null });
     case "ticket_p:log":
       return set({ logChannelId: v[0] ?? null }, v[0] ? "" : "⚠️ ログチャンネルが未設定だと、チケットを作れません。");
-    case "ticket_p:staff":
-      return set({ staffRoleId: v[0] ?? null });
+    case "ticket_p:staff": {
+      // ticket-log と開いているチケットの閲覧権限も付け替える(何回かDiscord APIを呼ぶので、先に「変更なし」で応答する)
+      const next = v[0] ?? null;
+      if (next === cfg.staffRoleId) return update(env, gid);
+      await saveTc(env, gid, { ...cfg, staffRoleId: next });
+      ctx.waitUntil(
+        (async () => {
+          let note;
+          try {
+            note = await syncStaffRole(env, gid, cfg, cfg.staffRoleId, next, i.member.user.username);
+          } catch (e) {
+            console.error(e);
+            note = `⚠️ 閲覧権限を更新できませんでした(${e.message})`;
+          }
+          await editOriginal(i, await ticketPanel(env, gid, note));
+        })()
+      );
+      return json({ type: 6 });
+    }
     case "ticket_p:file":
       return set({ useFile: !cfg.useFile });
     case "ticket_p:num":

@@ -1,6 +1,7 @@
 // ハニーポットの設定(KV)
 // KV: honeypot:cfg:<guild> = 設定
 //     honeypot:channels    = { [チャンネルID]: サーバーID }(Gatewayが転送前の絞り込みに使う。KV.list を使わずに済むよう1キーにまとめる)
+// 警告文のメッセージIDと捕まえた数は D1(store.js)
 export const MAX_CHANNELS = 5;
 
 // 処分(メニューの選択肢)。値は "<種類>" か "<種類>:<秒>"
@@ -14,7 +15,7 @@ export const ACTIONS = [
   { value: "timeout:3600", label: "タイムアウト 1時間", kind: "timeout", sec: 3600 },
   { value: "timeout:86400", label: "タイムアウト 1日", kind: "timeout", sec: 86400 },
   { value: "timeout:604800", label: "タイムアウト 7日", kind: "timeout", sec: 604800 },
-  { value: "delete", label: "投稿の削除のみ", kind: "delete" },
+  { value: "delete", label: "処分しない(記録・カウントのみ)", kind: "delete" }, // 値は以前の「投稿の削除のみ」のまま
 ];
 export const actionOf = (v) => ACTIONS.find((a) => a.value === v) ?? ACTIONS[0];
 
@@ -23,7 +24,11 @@ export const DEFAULTS = {
   action: "ban:3600",
   exemptRoles: [], // 処分しないロール(管理者・「サーバーの管理」を持つ人・botは常に除外)
   dm: true, // 処分の前に、理由を本人にDMで送る
-  warning: "⚠️ このチャンネルは荒らし・スパム対策用です。**ここに書き込むと {action} されます。**\n誤って書き込まないようご注意ください。",
+  deleteMessage: true, // 引っかかった投稿を削除する(オフなら残す。BANの「直近の投稿も削除」を選んだときは、BANで消える)
+  counter: true, // 警告文に「捕まえた数」を表示する
+  warningTitle: "このチャンネルに書き込まないでください",
+  warning:
+    "このチャンネルは、荒らし・スパムbot対策の罠です。ほかの用途には使いません。\n\nここに書き込むと、自動で **{action}** されます。**この文を読んでいるあなたは大丈夫です。何も送らないでください。**",
 };
 
 const cfgKey = (gid) => `honeypot:cfg:${gid}`;
@@ -63,5 +68,15 @@ export async function saveHc(env, gid, cfg) {
 export const warningText = (cfg) => cfg.warning.replaceAll("{action}", actionName(cfg));
 export function actionName(cfg) {
   const a = actionOf(cfg.action);
-  return a.kind === "ban" ? "BAN" : a.kind === "kick" ? "キック" : a.kind === "timeout" ? a.label : "投稿を削除";
+  if (a.kind === "delete") return cfg.deleteMessage ? "投稿を削除" : "記録";
+  return a.kind === "ban" ? "BAN" : a.kind === "kick" ? "キック" : a.label;
 }
+
+// 各チャンネルに投稿する警告文。counter がオンなら「捕まえた数」の押せないボタンをつける(オフなら外す)
+export const warningMessage = (cfg, caught = 0) => ({
+  embeds: [{ title: cfg.warningTitle.slice(0, 256), description: warningText(cfg).slice(0, 4000), color: 0xf0b232 }],
+  components: cfg.counter
+    ? [{ type: 1, components: [{ type: 2, style: 2, custom_id: "honeypot_count", label: `捕まえた数: ${caught}`, emoji: { name: "🍯" }, disabled: true }] }]
+    : [],
+  allowed_mentions: { parse: [] },
+});
