@@ -3,6 +3,7 @@
 //   /secure ticket … チケットの編集パネル(features/ticket/panel.js)
 //   /secure verify … 認証の編集パネル(features/verify/panel.js)
 //   /secure lockdown … ロックダウンの編集パネル(features/lockdown/panel.js)
+//   /secure honeypot … ハニーポットの編集パネル(features/honeypot/panel.js)
 // モジュールを増やすときは MODULES に1つ足し、編集パネルの「← 一覧に戻る」ボタンを sc:home にする
 // custom_id: sc:home(一覧) / sc:mod(モジュールを選ぶ) / sc:log(ログの送信先) / sc:setup:<モジュール>(おまかせ導入)
 import { editOriginal } from "../../lib/discord.js";
@@ -12,6 +13,7 @@ import { loadSecure, saveSecure } from "./store.js";
 import { ticketPanel, ticketSummary, setupTicket } from "../ticket/panel.js";
 import { verifyPanel, verifySummary, setupVerify } from "../verify/panel.js";
 import { lockdownPanel, lockdownSummary } from "../lockdown/panel.js";
+import { honeypotPanel, honeypotSummary, setupHoneypot } from "../honeypot/panel.js";
 
 export { command } from "./command.js";
 export const prefix = "sc:";
@@ -48,11 +50,18 @@ const MODULES = [
     open: (env, gid, note) => lockdownPanel(env, gid, note),
     // 導入作業はいらない(setup なし)
   },
+  {
+    key: "honeypot",
+    name: "ハニーポット",
+    emoji: "🍯",
+    description: "書き込んだ人を自動で処分する罠チャンネル",
+    summary: honeypotSummary,
+    open: (env, gid, note) => honeypotPanel(env, gid, note),
+    setup: setupHoneypot,
+  },
 ];
-// 準備中のモジュール(一覧に表示だけする)
-const PLANNED = [
-  { emoji: "🍯", name: "ハニーポット", text: "書き込んだ人を自動で処分する罠チャンネル" },
-];
+// 準備中のモジュール(一覧に表示だけする)。例: { emoji: "🧪", name: "名前", text: "説明" }
+const PLANNED = [];
 
 // ---------- 一覧 ----------
 async function home(env, gid, note = "") {
