@@ -4,6 +4,7 @@
 //   /secure verify … 認証の編集パネル(features/verify/panel.js)
 //   /secure lockdown … ロックダウンの編集パネル(features/lockdown/panel.js)
 //   /secure honeypot … ハニーポットの編集パネル(features/honeypot/panel.js)
+//   /secure permscan … 権限スキャンのパネル(features/permscan/panel.js)
 // モジュールを増やすときは MODULES に1つ足し、編集パネルの「← 一覧に戻る」ボタンを sc:home にする
 // custom_id: sc:home(一覧) / sc:mod(モジュールを選ぶ) / sc:log(ログの送信先) / sc:setup:<モジュール>(おまかせ導入)
 import { editOriginal } from "../../lib/discord.js";
@@ -15,6 +16,7 @@ import { ticketPanel, ticketSummary, setupTicket } from "../ticket/panel.js";
 import { verifyPanel, verifySummary, setupVerify } from "../verify/panel.js";
 import { lockdownPanel, lockdownSummary } from "../lockdown/panel.js";
 import { honeypotPanel, honeypotSummary, setupHoneypot } from "../honeypot/panel.js";
+import { permscanPanel, permscanSummary } from "../permscan/panel.js";
 
 export { command } from "./command.js";
 export const prefix = "sc:";
@@ -60,6 +62,15 @@ const MODULES = [
     open: (env, gid, note) => honeypotPanel(env, gid, note),
     setup: setupHoneypot,
   },
+  {
+    key: "permscan",
+    name: "権限スキャン",
+    emoji: "🔍",
+    description: "高度な権限を持つロールを探して警告・権限を外す",
+    summary: permscanSummary,
+    open: (env, gid, note, opts = {}) => permscanPanel(env, gid, note, opts),
+    // 導入作業はいらない(setup なし)
+  },
 ];
 // 準備中のモジュール(一覧に表示だけする)。例: { emoji: "🧪", name: "名前", text: "説明" }
 const PLANNED = [];
@@ -69,7 +80,8 @@ async function home(env, gid, note = "") {
   const [sec, perm, ...sums] = await Promise.all([
     loadSecure(env, gid),
     permCheck(env, gid).catch((e) => ({ ok: false, text: `⚠️ 確認できませんでした(${e.message})` })),
-    ...MODULES.map((m) => m.summary(env, gid)),
+    // 1つのモジュールの失敗で一覧ごと開けなくならないようにする
+    ...MODULES.map((m) => m.summary(env, gid).catch((e) => (console.error(e), { ready: true, text: `⚠️ 状態を取得できませんでした(${e.message})` }))),
   ]);
   const fields = [
     ...MODULES.map((m, n) => ({ name: `${m.emoji} ${m.name}`, value: sums[n].text })),

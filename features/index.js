@@ -16,9 +16,10 @@ import * as rr from "./rr/index.js";
 import * as channelrole from "./channelrole/index.js";
 import * as permsim from "./permsim/index.js";
 import * as secure from "./secure/index.js";
+import * as permscan from "./permscan/index.js";
 import * as verify from "./verify/index.js";
 import * as lockdown from "./lockdown/index.js";
 import * as honeypot from "./honeypot/index.js";
 
 // 並び順は、毎分のcronで budget(Discord APIの残り回数)を使う順番でもある。緊急の lockdown を先にする
-export const features = [lockdown, bump, secure, ticket, verify, honeypot, gateway, rr, channelrole, permsim];
+export const features = [lockdown, bump, secure, ticket, verify, honeypot, permscan, gateway, rr, channelrole, permsim];

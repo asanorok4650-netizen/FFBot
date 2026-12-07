@@ -55,6 +55,12 @@
   - 同じ人の連投は、投稿は毎回削除し、処分・DM・ログ・カウンターは1分に1回だけ
   - Gateway(Render)が必要(本文は読まないので Message Content Intent は不要)。Gateway が止まっている間は働かない
   - おまかせ導入では、一番上にチャンネル「🍯honeypot」を作って警告文を投稿する(処分は BAN・直近1時間の投稿も削除)
+- `/secure permscan` 権限スキャンのパネルを開く
+  - 高度な権限を持つロールを上から一覧にして警告する(🔴 管理者・サーバーの管理・ロールの管理・ウェブフックの管理・BAN / 🟠 チャンネルの管理・キック・タイムアウト・メッセージの管理・@everyone メンション など)。@everyone が持っている場合は特に強調する
+  - ロールを選ぶと、外す権限を選んで「🗑️ 権限を外す」で外せる(直後なら「↩️ 元に戻す」で戻せる)。外した記録はセキュリティログに送る
+  - botより上にあるロールは外せない(一覧に 🔒 と表示)。botが持っていない権限(管理者など)は「元に戻す」でも付けられないので、サーバー設定から戻す
+  - Botロール(botを招待したときに作られるロール)を対象外にする(オン / オフ)。信頼できる運営などのロールも対象外にできる(最大10)
+  - 自分が持っているロールから管理者を外すと、このパネルを使えなくなることがあるので注意が出る
 
 **特殊なチャンネルの権限の自動設定について:** 間違えて普通のチャンネルを選んだときに変えてしまわないよう、直近の投稿に人(bot以外)の書き込みがあるチャンネルは自動では設定しない。そのときは各パネルの「🔒 チャンネルの権限」で設定する(一度設定したチャンネルは、次からは自動で設定し直す)。変えるのは上に書いた権限だけで、ほかの権限の上書きはそのまま残す。
 
@@ -121,6 +127,7 @@ features/
   secure/                 /secure(入口 index.js、コマンド定義 command.js、共通設定・セキュリティログ store.js、botの権限チェック check.js)
   ticket/                 チケット(動作 index.js、設定 config.js、/secure ticket の編集パネル panel.js、対応ロールの付け替え staff.js)
   verify/                 認証(動作・参加時のロール index.js、設定 config.js、/secure verify の編集パネル panel.js)
+  permscan/               権限スキャン(高度な権限の一覧 config.js、/secure permscan のパネル panel.js)
   honeypot/               ハニーポット(処分 index.js、設定 config.js、警告文・カウンターの D1 store.js、/secure honeypot の編集パネル panel.js)
   lockdown/               ロックダウン(入口・cron index.js、処理 core.js、設定 config.js、D1 store.js、/secure lockdown のパネル panel.js)
   permsim/                /permsim(入口 index.js、コマンド定義 command.js、権限の計算 core.js)
