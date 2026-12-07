@@ -12,5 +12,6 @@ export const command = {
     { type: 1, name: "ticket", description: "チケット(お問い合わせ)の編集パネルを開きます" },
     { type: 1, name: "verify", description: "認証(参加時の未認証ロール・認証パネル)の編集パネルを開きます" },
     { type: 1, name: "lockdown", description: "ロックダウン(緊急時に送信などを一括で停止・復元)のパネルを開きます" },
+    { type: 1, name: "honeypot", description: "ハニーポット(書き込んだ人を自動で処分するチャンネル)の編集パネルを開きます" },
   ],
 };

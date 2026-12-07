@@ -85,6 +85,7 @@ const MISS_REFRESH_MS = 60_000;
 let targets = null; // { [guildId]: { channelId, botIds } }
 let rrMessages = null; // Set<message_id>: リアクションロールを割り当てたメッセージ
 let verifyGuilds = null; // Set<guild_id>: 参加時に未認証ロールを付けるサーバー(/secure verify)
+let honeypotChannels = null; // Set<channel_id>: ハニーポットのチャンネル(/secure honeypot)
 let lastRefresh = 0;
 let refreshing = null;
 
@@ -101,6 +102,7 @@ function refreshTargets() {
         targets = body.bump ?? {};
         rrMessages = new Set(body.rr?.messageIds ?? []);
         verifyGuilds = new Set(body.verify?.guildIds ?? []);
+        honeypotChannels = new Set(body.honeypot?.channelIds ?? []);
       } else console.error(`targets応答 ${res.status}`);
     } catch (e) {
       console.error("targets取得失敗:", e.message);
@@ -182,6 +184,18 @@ client.on("raw", async (p) => {
     user_id: d.user_id,
     emoji: { id: d.emoji?.id ?? null, name: d.emoji?.name ?? null },
   });
+});
+
+// ---- ハニーポット(/secure honeypot): ハニーポットのチャンネルへの、人による投稿だけ転送する(本文は送らない) ----
+client.on("raw", async (p) => {
+  if (p.t !== "MESSAGE_CREATE") return;
+  const d = p.d;
+  if (!d?.guild_id || !d.author?.id || d.author.bot || d.webhook_id) return;
+  // 一覧がまだ取れていない(null)間は転送しない(ハニーポット以外の、すべての投稿を送ってしまうため)
+  if (!honeypotChannels) return;
+  // 投稿は数が多いので、一覧にないときに取り直しはしない(設定を変えると Worker が /refresh で取り直させる)
+  if (!honeypotChannels.has(d.channel_id)) return;
+  await send({ type: "HONEYPOT", guild_id: d.guild_id, channel_id: d.channel_id, message_id: d.id, author_id: d.author.id, roles: d.member?.roles ?? [] });
 });
 
 // ---- 認証(/secure verify): 参加時に未認証ロールを付けるサーバーの参加だけ転送する ----
