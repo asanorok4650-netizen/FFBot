@@ -30,7 +30,14 @@ const STATUS = {
 
 // /secure panel の一覧に出す1行(導入作業はいらない)
 export async function lockdownSummary(env, gid) {
-  const st = await getState(env, gid);
+  let st;
+  try {
+    st = await getState(env, gid);
+  } catch (e) {
+    // D1のテーブルがまだない(マイグレーション未適用)ときも、一覧そのものは表示できるようにする
+    console.error(`lockdown: ${e.message}`);
+    return { ready: false, text: "⚠️ 使えません(D1のマイグレーション 005-lockdown.sql が未適用の可能性があります)" };
+  }
   return { ready: true, text: `${STATUS[st.status] ?? st.status}${st.status === "idle" ? " — 開始は編集パネルから" : `(${fmt(st.started_at)} 開始)`}` };
 }
 
