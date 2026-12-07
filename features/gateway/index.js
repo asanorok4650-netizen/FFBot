@@ -52,6 +52,7 @@ async function check(env) {
     const h = await r.json();
     lines.push(`Worker → Render: ${ok} ${ms}ms`);
     lines.push(`Discord Gateway: ${h.ready ? `接続中 ${ok}` : `未接続 ${ng}（RenderのログとDISCORD_TOKENを確認）`} / ping ${h.wsPing}ms / 稼働 ${uptime(h.uptimeSec)}`);
+    if (!h.ready && h.issue) lines.push(`　原因の手がかり(${h.issue.at}): ${h.issue.msg}`);
     const w = h.worker;
     if (w?.ok) {
       lines.push(`Render → Worker: ${ok} ${w.ms}ms（シークレット一致）`);
