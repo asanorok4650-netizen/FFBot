@@ -205,27 +205,54 @@ client.on("debug", (m) => {
   if (!client.isReady() && !/heartbeat|token/i.test(m)) console.log(`[debug] ${m}`);
 });
 
-// 起動時に、このサーバー(RenderのIP)からDiscord APIを呼べるか確認する。429ならIPごと制限されている
+// ログイン前に、このサーバー(RenderのIP)からDiscord APIを呼べるか確認する。待つ必要があれば、その時間(ms)を返す
+//   429 … レート制限中。retry-after の間は何度試しても接続できず、試すほど長引くことがあるので、明けるまで待つ
+//   接続回数の上限(1日1000回など)に達している … リセットまで待つ
 async function probeDiscord() {
   try {
     const r = await fetch("https://discord.com/api/v10/gateway/bot", { headers: { Authorization: `Bot ${DISCORD_TOKEN}` }, signal: AbortSignal.timeout(10_000) });
     const text = await r.text();
     if (r.ok) {
-      const b = JSON.parse(text);
-      const s = b.session_start_limit ?? {};
+      const s = JSON.parse(text).session_start_limit ?? {};
       console.log(`Discord API: OK / 接続の残り回数 ${s.remaining}/${s.total} (リセットまで${Math.round((s.reset_after ?? 0) / 60000)}分)`);
-      if (s.remaining === 0) issue(`接続の上限(1日${s.total}回)に達しています。${Math.round((s.reset_after ?? 0) / 60000)}分後まで接続できません`);
-    } else if (r.status === 429) {
-      const cf = /cloudflare|1015/i.test(text);
-      issue(`Discord API 429: ${cf ? "RenderのIPがCloudflareに一時的に遮断されています(Renderで再デプロイしてIPを変えると直ることがある)" : `レート制限 retry-after=${r.headers.get("retry-after")}s`}`);
-    } else if (r.status === 401) {
-      issue("Discord API 401: DISCORD_TOKENが無効です");
-    } else {
-      issue(`Discord API ${r.status}: ${text.slice(0, 200)}`);
+      if (s.remaining === 0) {
+        issue(`接続の上限(1日${s.total}回)に達しています。${Math.round((s.reset_after ?? 0) / 60000)}分後まで待ってから接続します`);
+        return s.reset_after ?? 60_000;
+      }
+      return 0;
     }
+    if (r.status === 429) {
+      const sec = Number(r.headers.get("retry-after")) || 60;
+      const cf = /cloudflare|1015/i.test(text);
+      const scope = r.headers.get("x-ratelimit-scope") ?? (/"global"\s*:\s*true/.test(text) ? "global" : "不明");
+      issue(
+        `Discord API 429(${cf ? "CloudflareによるIPの遮断" : `scope=${scope}`}): ${Math.ceil(sec / 60)}分後まで待ってから接続します。` +
+          "RenderはIPを他の利用者と共有しているので、他のbotの影響で制限されることがあります(Renderで手動で再デプロイするとIPが変わって直ることがある)"
+      );
+      return sec * 1000;
+    }
+    if (r.status === 401) issue("Discord API 401: DISCORD_TOKENが無効です");
+    else issue(`Discord API ${r.status}: ${text.slice(0, 200)}`);
   } catch (e) {
     issue(`Discord APIに接続できません: ${e.message}`);
   }
+  return 0; // 判断できないときは、とりあえず接続してみる
+}
+
+// 待つ必要がなくなるまで待ってからログインする。待っている間は、見張りによる再起動もしない(再起動して試すと制限が長引くため)
+let waitUntil = 0;
+async function start() {
+  const wait = await probeDiscord();
+  if (wait > 0) {
+    waitUntil = Date.now() + wait + 5_000;
+    setTimeout(start, wait + 5_000);
+    return;
+  }
+  waitUntil = 0;
+  client.login(DISCORD_TOKEN).catch((e) => {
+    console.error("ログイン失敗:", e.message);
+    process.exit(1);
+  });
 }
 
 // ---- /health: Cloudflare Cronからのpingでスリープを防ぐ。状態確認にも使う ----
@@ -285,7 +312,8 @@ setInterval(() => {
 // ---- 見張り: 接続できない状態が3分続いたら終了して、Renderに再起動してもらう ----
 let notReady = 0;
 setInterval(() => {
-  notReady = client.isReady() ? 0 : notReady + 1;
+  // レート制限が明けるのを待っている間は数えない
+  notReady = client.isReady() || Date.now() < waitUntil ? 0 : notReady + 1;
   if (notReady >= 3) {
     console.error("Gateway未接続が続いたので再起動します");
     process.exit(1);
@@ -298,8 +326,4 @@ process.on("SIGTERM", async () => {
   process.exit(0);
 });
 
-probeDiscord();
-client.login(DISCORD_TOKEN).catch((e) => {
-  console.error("ログイン失敗:", e.message);
-  process.exit(1);
-});
+start();
