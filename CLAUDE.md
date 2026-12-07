@@ -1,0 +1,51 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Overview
+
+FFBot is a Discord bot running as a single **Cloudflare Worker** (`worker.js`, plain ES modules, no build step, no npm dependencies) plus an optional always-on **Gateway relay** (`gateway/`, Node + discord.js, hosted on Render). Features: bump reminders for listing sites (ディス速 / DCafe / DISBOARD), tickets, reaction roles (`/rr`), channel permission templates (`/channelrole`), permission simulator (`/permsim`), and a gateway status command. All user-facing text, comments, commit messages and the README are in Japanese — keep that convention.
+
+## Commands
+
+There is no test suite, linter, or bundler.
+
+- Deploy the Worker: `npx wrangler deploy` (config in `wrangler.toml`; cron runs every minute; `keep_vars = true` preserves dashboard vars)
+- Tail logs: `npx wrangler tail`
+- Register slash commands (only needed when a `command.js` changes): `DISCORD_TOKEN=... DISCORD_APP_ID=... npm run register` — also available as the manual GitHub Action "Register Discord commands"
+- New D1 database: `wrangler d1 execute ffbot --remote --file=schema.sql`
+- Existing D1 database: apply unapplied files in `migrations/` in order (`--file=migrations/00N-*.sql`). When changing the schema, update **both** `schema.sql` and add a new numbered migration (and the list in `schema.sql`'s header comment).
+- Gateway locally: `npm install --prefix gateway && node gateway/index.js` from the **repo root** (it imports `features/bump/boards.js` and `lib/discord.js`). Needs `DISCORD_TOKEN`, `WORKER_URL`, `GATEWAY_SECRET`, optional `ENABLE_MESSAGE_CONTENT=1`.
+
+Worker env: `DISCORD_TOKEN` (secret), `DISCORD_PUBLIC_KEY`, `DISCORD_APP_ID`, optional `SUBREQUEST_BUDGET` (default 35, for the free-tier 50 subrequest limit per invocation), `GATEWAY_SECRET`, `GATEWAY_HEALTH_URL`. Bindings: `KV` and `DB` (D1 `ffbot`).
+
+## Architecture
+
+### Feature plug-in model
+`worker.js` only routes; each feature lives in `features/<name>/` and is registered by one line in `features/index.js`. A feature module's `index.js` exports:
+
+- `command` — slash command definition (spread `base` from `lib/command.js`: Manage Guild only, guild-only)
+- `handleCommand(i, env, ctx)` — routed by `i.data.name`
+- `prefix` + `handleComponent(i, env, ctx)` — buttons/selects/modals routed by `custom_id.startsWith(prefix)`; prefixes must be unique (`ticket_`, `rr:`, `cr:`, `ps:` …)
+- `scheduled(env)` — called every minute by cron (features run sequentially)
+- `gatewayTargets(env)` — data served at `GET /internal/targets` so the Gateway can filter what it forwards
+- `handleGatewayEvent(event, env, ctx)` — receives `MESSAGE_CREATE` / `MESSAGE_UPDATE` / `READY` / `REACTION_ADD` / `REACTION_REMOVE` / `PING`
+
+Typical file split per feature: `command.js` (definition), `index.js` (entry/handlers), `store.js` (persistence), `core.js` (pure logic), `realtime.js` (gateway event handling).
+
+### Interaction handling
+`lib/interactions.js` verifies the Ed25519 signature and provides `json` / `reply` (ephemeral, no mentions). Discord requires a response within 3 s, so slow work uses a deferred response (`{type: 5}` for commands, `{type: 6}` for component updates) and continues in `ctx.waitUntil(...)`, then edits the original via the webhook. `waitUntil` is cut off ~30 s after the response. All Discord REST calls go through `dc()` in `lib/discord.js`.
+
+### Storage split
+- **KV**: low-write config (`cfg` for bump settings, ticket config/cooldowns/open-ticket lists/locks). KV is eventually consistent and non-atomic.
+- **D1**: anything needing atomicity. `bump_state` uses conditional `UPDATE ... WHERE phase = 'watching' AND last_seen < ?` (`claimBump`) so that Gateway events (CREATE + UPDATE) and the cron poll can race on the same bump and only one wins — this was moved off KV because duplicate thank-you messages were sent. `/rr` and `/channelrole` tables are also in D1 (see `schema.sql` comments for each table's meaning).
+
+### Bump detection (two paths)
+1. **Realtime**: Gateway (`gateway/index.js`) forwards board-bot messages to `POST /internal/gateway` (auth: `Bearer GATEWAY_SECRET`); `features/bump/realtime.js` handles them.
+2. **Fallback cron**: `features/bump/notify.js` polls channel history each minute within a subrequest `budget`, state machine `watching → cooldown → notifying` (claim with `claimed_at`, reclaimable after 2 min).
+Board definitions (bot ID, keyword, cooldown, command mention) live in `features/bump/boards.js` and are shared with the Gateway. Detection searches `textOf(m)` (JSON of content + embeds + components) so board message format differences don't matter.
+
+The Worker cron also pings `GATEWAY_HEALTH_URL` every 5 min to keep the Render free instance awake.
+
+### Other
+`lib/page.js` renders the public landing page (invite link) for any unmatched route — it must not expose guild data.
