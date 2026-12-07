@@ -31,10 +31,9 @@ npx wrangler secret put GATEWAY_HEALTH_URL    # https://<renderのURL>/health
 ## 動作確認
 
 1. `https://<renderのURL>/health` を開いて `{"ok":true,"ready":true,...}` が出ること
-2. 掲示板bot(/up や /bump)を使い、Workerのログ(`wrangler tail`)に `/internal/gateway` へのリクエストが来ること
-   (②を実装するまでは、受け取って捨てるだけです)
+2. 掲示板bot(/up や /bump)を使い、Workerのログ(`wrangler tail`)に `/internal/gateway` へのリクエストが来て、感謝メッセージがすぐ送られること
+3. Discordで `/gateway check` を実行して、すべて ✅ になること
 
 ## 今後
 
-- ② bump検知のリアルタイム化: `features/bump/` に `handleGatewayEvent` を実装
 - ③ 活動カウント: `index.js` のrawハンドラに追加
