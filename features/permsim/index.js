@@ -14,7 +14,7 @@
 // カテゴリを選ぶと、Discordのアプリでカテゴリを編集したときと同じく、カテゴリと「同期中」のチャンネルにも反映する
 //
 // 対象と表示中の画面は custom_id に入れる。適用先・テンプレートの選択だけは /channelrole のダッシュボードと同じ表(cr_sessions)にメッセージIDで保存する
-import { dc } from "../../lib/discord.js";
+import { dc, editOriginal } from "../../lib/discord.js";
 import { json, reply } from "../../lib/interactions.js";
 import { allowed, applyMode, LABEL, MEANING, MODE_OPTIONS } from "../channelrole/core.js";
 import { getSession, patchSession } from "../channelrole/store.js";
@@ -22,7 +22,6 @@ import { ALL, applicableOverwrites, basePerms, channelPerms, CH_TYPES, DOT, extr
 
 export { command } from "./command.js";
 
-const API = "https://discord.com/api/v10";
 export const prefix = "ps:";
 // custom_id は ps:<操作>:<r|m>:<対象ID>:<画面>。画面は p<ページ>(一覧) か c<チャンネルID>(詳細)
 //   o  画面を移る(ページ送り・一覧に戻る)      d  詳細を見るチャンネルを選ぶ
@@ -47,10 +46,16 @@ const viewStr = (v) => (v.channel ? `c${v.channel}` : `p${v.page ?? 0}`);
 
 // ---------- データの取得 ----------
 // ロール一覧・チャンネル一覧と、対象(ロールID一覧・メンバーID・サーバー全体の権限)をまとめて返す
+// サーバー情報(GET /guilds/{id})にロール一覧とオーナーIDが両方入っているので、ロール一覧を別に取らない
 async function load(env, gid, kind, tid) {
-  const [rr, cr] = await Promise.all([dc(env, `/guilds/${gid}/roles`), dc(env, `/guilds/${gid}/channels`)]);
-  if (!rr.ok || !cr.ok) return fail(`サーバーの情報を取得できませんでした(${rr.ok ? cr.status : rr.status})。`);
-  const roles = await rr.json();
+  const [gr, cr, mr] = await Promise.all([
+    dc(env, `/guilds/${gid}`),
+    dc(env, `/guilds/${gid}/channels`),
+    kind === "m" ? dc(env, `/guilds/${gid}/members/${tid}`) : null,
+  ]);
+  if (!gr.ok || !cr.ok) return fail(`サーバーの情報を取得できませんでした(${gr.ok ? cr.status : gr.status})。`);
+  const guild = await gr.json();
+  const roles = guild.roles ?? [];
   const channels = await cr.json();
 
   if (kind === "r") {
@@ -70,10 +75,9 @@ async function load(env, gid, kind, tid) {
     };
   }
 
-  const [mr, gr] = await Promise.all([dc(env, `/guilds/${gid}/members/${tid}`), dc(env, `/guilds/${gid}`)]);
   if (!mr.ok) return fail(mr.status === 404 ? "そのメンバーはこのサーバーにいません。" : `メンバーを取得できませんでした(${mr.status})。`);
   const member = await mr.json();
-  const owner = gr.ok && (await gr.json()).owner_id === tid;
+  const owner = guild.owner_id === tid;
   const roleIds = member.roles ?? [];
   const base = basePerms(roles, gid, roleIds, owner);
   return {
@@ -143,14 +147,18 @@ const applyButton = (kind, tid, v, st) => ({
   disabled: !ready(st),
 });
 
-// 選択中のテンプレートの内容(埋め込みのフィールド)
+// 対象の表示(@everyone / ロール / メンバー)
+const whoOf = (gid, kind, tid) => (kind === "r" ? (tid === gid ? "@everyone" : `<@&${tid}>`) : `<@${tid}>`);
+
+// 選択中のテンプレートの内容(埋め込みのフィールド)。t は { label } だけあればよい
+const TEMPLATE_FIELD = "🧩 テンプレートの適用";
 function templateField(t, st) {
   const lines = [
     `適用先: ${st.channels.length ? st.channels.map((c) => `<#${c}>`).join(" ") : "(未選択)"}`,
     `テンプレート: ${st.mode ? `**${LABEL[st.mode]}** — ${MEANING[st.mode]}` : "(未選択)"}`,
   ];
   if (ready(st)) lines.push(`→ 「適用」で ${t.label} に設定します(カテゴリは、同期中のチャンネルにも反映)。`);
-  return { name: "🧩 テンプレートの適用", value: lines.join("\n").slice(0, 1024) };
+  return { name: TEMPLATE_FIELD, value: lines.join("\n").slice(0, 1024) };
 }
 
 // 適用結果などの注意書き(2つ目の埋め込み)
@@ -322,6 +330,20 @@ async function render(env, gid, kind, tid, v, st, note = "") {
 
 const out = (type, data) => json({ type, data: { ...data, allowed_mentions: { parse: [] } } });
 
+// 表示中のパネル(i.message)のうち、テンプレートの欄・メニュー・適用ボタンだけを作り直す。形が想定と違えば null(通常どおり作り直す)
+function retemplate(i, kind, tid, v, st) {
+  const [embed] = i.message?.embeds ?? [];
+  const rows = i.message?.components ?? [];
+  const n = embed?.fields?.findIndex((f) => f.name === TEMPLATE_FIELD) ?? -1;
+  if (n < 0 || rows.length !== 5 || rows[4].components?.[0]?.custom_id?.split(":")[1] !== "ap") return null;
+  const fields = [...embed.fields];
+  fields[n] = templateField({ label: whoOf(i.guild_id, kind, tid) }, st);
+  const last = { type: 1, components: [applyButton(kind, tid, v, st), ...rows[4].components.slice(1)] };
+  // 受け取った埋め込みには送信用でない項目(type など)も入っているので、パネルで使う項目だけ送り直す
+  const { title, description, color, footer } = embed;
+  return { embeds: [{ title, description, color, fields, ...(footer ? { footer: { text: footer.text } } : {}) }], components: [...menus(kind, tid, v, st), last] };
+}
+
 // ---------- テンプレートの適用 ----------
 // 上書きの組が同じなら「同期中」(Discordのアプリでカテゴリと同期されている状態)
 const owKey = (ch) =>
@@ -375,7 +397,7 @@ async function applyTemplate(i, env, kind, tid, st) {
       errors.add(res.error);
     }
   }
-  const who = kind === "r" ? (tid === gid ? "@everyone" : `<@&${tid}>`) : `<@${tid}>`;
+  const who = whoOf(gid, kind, tid);
   const mention = (ids) => ids.map((id) => `<#${id}>`).join(" ");
   return [
     `**適用結果: ${LABEL[st.mode]} → ${who}**`,
@@ -431,11 +453,7 @@ export async function handleComponent(i, env, ctx) {
           note = `⚠️ 失敗しました（${e.message}）`;
         }
         const res = await render(env, gid, kind, tid, v, st, note);
-        await fetch(`${API}/webhooks/${i.application_id}/${i.token}/messages/@original`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(res.error ? { content: res.error, embeds: [], components: [] } : { ...res, allowed_mentions: { parse: [] } }),
-        });
+        await editOriginal(i, res.error ? { content: res.error, embeds: [], components: [] } : { ...res, allowed_mentions: { parse: [] } });
       })()
     );
     return json({ type: 6 });
@@ -449,10 +467,11 @@ export async function handleComponent(i, env, ctx) {
     tid = i.data.values[0];
     kind = i.data.resolved?.roles?.[tid] ? "r" : "m";
     // 画面(ページ・詳細のチャンネル)はそのまま。チャンネルの並びは対象によらないので、同じページを見比べられる
-  } else if (act === "ac") {
-    await patchSession(env, mid, { channels: i.data.values ?? [] });
-  } else if (act === "tp") {
-    await patchSession(env, mid, { mode: i.data.values?.[0] ?? null });
+  } else if (act === "ac" || act === "tp") {
+    // 適用先・テンプレートの選択は、権限の計算結果を変えない。Discord APIを呼ばずに、いまのパネルの該当部分だけ書き換える
+    await patchSession(env, mid, act === "ac" ? { channels: i.data.values ?? [] } : { mode: i.data.values?.[0] ?? null });
+    const local = retemplate(i, kind, tid, v, await getSession(env, mid));
+    if (local) return out(7, local);
   } else {
     return reply("未対応の操作です。");
   }

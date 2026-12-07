@@ -4,14 +4,13 @@
 //     ticket:open:<guild>:<user> = 開いているチケットのチャンネルIDの配列(JSON。同時に開ける数の制限用。KV.list を使わずに済むよう1キーにまとめている)
 //     ticket:lock:<guild>:<user> = 起票処理中の目印(連打・同時送信の対策。60秒で自動消滅)
 //     ticket:closing:<channel> = 閉じる処理中の目印(連打対策。60秒で自動消滅)
-import { dc, send, fetchHistory } from "../../lib/discord.js";
+import { dc, send, fetchHistory, editOriginal } from "../../lib/discord.js";
 import { json, reply, canManage } from "../../lib/interactions.js";
 
 export { command } from "./command.js";
 // この機能のボタン・モーダルの custom_id の先頭(チケット以外の機能と被らないようにする)
 export const prefix = "ticket_";
 
-const API = "https://discord.com/api/v10";
 // 専用チャンネルで許可する権限: 見る・送信・埋め込み・ファイル添付・履歴を読む
 const PERM = "117760";
 
@@ -86,13 +85,6 @@ function modalValues(i) {
   }
   return out;
 }
-
-const patchOriginal = (i, content) =>
-  fetch(`${API}/webhooks/${i.application_id}/${i.token}/messages/@original`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content: content.slice(0, 1900), allowed_mentions: { parse: [] } }),
-  });
 
 // 設定したカテゴリ・ログチャンネル・対応ロールがまだ存在するか調べる(消えていたら true)
 async function findMissing(env, gid, cfg) {
@@ -215,7 +207,7 @@ export async function handleComponent(i, env, ctx) {
   }
   if (i.type === 5) {
     if (id === "ticket_submit") {
-      ctx.waitUntil(createTicket(i, env).catch((e) => patchOriginal(i, `失敗しました(${e.message})`)));
+      ctx.waitUntil(createTicket(i, env).catch((e) => editOriginal(i, `失敗しました(${e.message})`)));
       return json({ type: 5, data: { flags: 64 } });
     }
     if (id === "ticket_edit_panel" || id === "ticket_edit_form") return onEdit(i, env, id);
@@ -307,7 +299,7 @@ async function postFiles(env, chId, content, files, opts) {
   const { form, meta } = await packFiles(files, opts);
   if (!meta.length) return { ok: false, sent: 0 };
   form.append("payload_json", JSON.stringify({ content, attachments: meta, allowed_mentions: { parse: [] } }));
-  const r = await fetch(`${API}/channels/${chId}/messages`, { method: "POST", headers: { Authorization: `Bot ${env.DISCORD_TOKEN}` }, body: form });
+  const r = await dc(env, `/channels/${chId}/messages`, { method: "POST", body: form });
   return { ok: r.ok, sent: meta.length };
 }
 
@@ -361,7 +353,7 @@ async function openChannel(env, i, cfg, { name, topic }) {
 // (KVは原子的ではないので、ごく短い時間の完全な同時送信までは防げない)
 async function createTicket(i, env) {
   const lock = lockKey(i.guild_id, i.member.user.id);
-  if (await env.KV.get(lock)) return patchOriginal(i, "直前のチケット作成を処理中です。数秒おいてからもう一度お試しください。");
+  if (await env.KV.get(lock)) return editOriginal(i, "直前のチケット作成を処理中です。数秒おいてからもう一度お試しください。");
   await env.KV.put(lock, "1", { expirationTtl: 60 });
   try {
     return await buildTicket(i, env);
@@ -377,7 +369,7 @@ async function buildTicket(i, env) {
   const cfg = await loadTc(env, gid);
 
   const problem = await checkLimits(env, cfg, gid, uid);
-  if (problem) return patchOriginal(i, problem);
+  if (problem) return editOriginal(i, problem);
 
   const v = modalValues(i);
   const subject = str(v.subject) || "(件名なし)";
@@ -394,7 +386,7 @@ async function buildTicket(i, env) {
       status === 403
         ? "botに「チャンネルの管理」「チャンネルを見る」「メッセージを送信」「埋め込みリンク」「ファイルを添付」「メッセージ履歴を読む」権限があるか確認してください(カテゴリを指定している場合は、そのカテゴリでも許可が必要です)。"
         : "";
-    return patchOriginal(i, `チャンネルを作れませんでした(${status}${message ? `: ${message}` : ""})。${hint}`);
+    return editOriginal(i, `チャンネルを作れませんでした(${status}${message ? `: ${message}` : ""})。${hint}`);
   }
   const { ch, staff, notes } = made;
 
@@ -431,7 +423,7 @@ async function buildTicket(i, env) {
     await dc(env, `/channels/${ch.id}`, { method: "DELETE" }).catch(() => {});
     throw e;
   }
-  return patchOriginal(i, [`チケットを作成しました: <#${ch.id}>`, ...notes].join("\n"));
+  return editOriginal(i, [`チケットを作成しました: <#${ch.id}>`, ...notes].join("\n"));
 }
 
 // ---------- 閉じる(ログをtxtで送ってから削除) ----------
@@ -451,7 +443,7 @@ async function onClose(i, env, ctx) {
 
   ctx.waitUntil(
     closeTicket(i, env, cfg, ownerId)
-      .catch((e) => patchOriginal(i, `失敗しました(${e.message})。チャンネルは削除していません。`))
+      .catch((e) => editOriginal(i, `失敗しました(${e.message})。チャンネルは削除していません。`))
       .finally(() => env.KV.delete(key).catch(() => {}))
   );
   return reply("ログを保存して、このチャンネルを削除します…");
@@ -506,9 +498,9 @@ async function closeTicket(i, env, cfg, ownerId) {
       allowed_mentions: { parse: [] },
     })
   );
-  const r = await fetch(`${API}/channels/${cfg.logChannelId}/messages`, { method: "POST", headers: { Authorization: `Bot ${env.DISCORD_TOKEN}` }, body: form });
+  const r = await dc(env, `/channels/${cfg.logChannelId}/messages`, { method: "POST", body: form });
   // ログを保存できなかったときは、会話が消えないようにチャンネルを残す
-  if (!r.ok) return patchOriginal(i, logFailMessage(r.status));
+  if (!r.ok) return editOriginal(i, logFailMessage(r.status));
 
   // チャンネルを消すと添付ファイルのURLが切れるので、画像などはログチャンネルに保存し直す(できる範囲で)
   try {
@@ -526,7 +518,7 @@ async function closeTicket(i, env, cfg, ownerId) {
   const d = await dc(env, `/channels/${chId}`, { method: "DELETE" });
   // 削除に失敗したときは、チャンネルが残っているので開いているチケットの記録も残す
   if (!d.ok && d.status !== 404) {
-    return patchOriginal(i, `ログは保存しましたが、チャンネルを削除できませんでした(${d.status})。botに「チャンネルの管理」権限があるか確認してください。権限を直してからもう一度閉じるか、手動で削除してください。`);
+    return editOriginal(i, `ログは保存しましたが、チャンネルを削除できませんでした(${d.status})。botに「チャンネルの管理」権限があるか確認してください。権限を直してからもう一度閉じるか、手動で削除してください。`);
   }
   const open = await loadOpen(env, i.guild_id, ownerId);
   if (open.includes(chId)) await saveOpen(env, i.guild_id, ownerId, open.filter((x) => x !== chId));

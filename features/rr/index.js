@@ -2,7 +2,7 @@
 //   ・メッセージIDごとに、絵文字 → { 付与するロール(複数), 外すロール(複数) } を割り当てる
 //   ・排他ロールグループ: 同じグループのロールは1つだけ持てる。最後に取ったものを残し、以前のものは外す
 // リアクションの検知はGateway(Render)→ realtime.js、保存はD1(store.js)。ダッシュボードの選択中の内容は rr_sessions に一時保存する
-import { dc } from "../../lib/discord.js";
+import { dc, editOriginal } from "../../lib/discord.js";
 import { json, reply, canManage } from "../../lib/interactions.js";
 import { parseEmoji } from "./emoji.js";
 import {
@@ -25,7 +25,6 @@ export { command } from "./command.js";
 export { handleGatewayEvent } from "./realtime.js";
 export const prefix = "rr:"; // ダッシュボードの部品の custom_id の先頭
 
-const API = "https://discord.com/api/v10";
 const MAX_BINDINGS = 20; // Discordは1つのメッセージに付けられる絵文字が20種類まで
 const MAX_LIST = 24; // セレクトメニューの選択肢は25個まで(1つは「新規」用)
 const MAX_ROLES = 10; // 1つの絵文字で付与・削除できるロールの数(それぞれ)
@@ -247,13 +246,6 @@ export async function handleCommand(i, env) {
 }
 
 // ---------- ダッシュボードの操作 ----------
-const editOriginal = (i, body) =>
-  fetch(`${API}/webhooks/${i.application_id}/${i.token}/messages/@original`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-
 // 時間がかかる操作は、先に「変更なし」で応答(type 6)して、あとからダッシュボードを書き換える
 function later(i, env, ctx, work) {
   ctx.waitUntil(

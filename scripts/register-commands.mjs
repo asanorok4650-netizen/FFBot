@@ -3,8 +3,6 @@
 // GitHub Actions の「Register Discord commands」からも実行できる
 //
 // コマンド定義は各機能の features/<名前>/command.js にある。ここでは features/index.js の一覧から集めるだけ
-//   /bump setup | status | disable | backfill
-//   /ticket panel | config | edit
 import { features } from "../features/index.js";
 
 const { DISCORD_TOKEN, DISCORD_APP_ID } = process.env;

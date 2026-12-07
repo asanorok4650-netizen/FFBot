@@ -34,7 +34,7 @@ Worker env: `DISCORD_TOKEN` (secret), `DISCORD_PUBLIC_KEY`, `DISCORD_APP_ID`, op
 Typical file split per feature: `command.js` (definition), `index.js` (entry/handlers), `store.js` (persistence), `core.js` (pure logic), `realtime.js` (gateway event handling).
 
 ### Interaction handling
-`lib/interactions.js` verifies the Ed25519 signature and provides `json` / `reply` (ephemeral, no mentions). Discord requires a response within 3 s, so slow work uses a deferred response (`{type: 5}` for commands, `{type: 6}` for component updates) and continues in `ctx.waitUntil(...)`, then edits the original via the webhook. `waitUntil` is cut off ~30 s after the response. All Discord REST calls go through `dc()` in `lib/discord.js`.
+`lib/interactions.js` verifies the Ed25519 signature and provides `json` / `reply` (ephemeral, no mentions). Discord requires a response within 3 s, so slow work uses a deferred response (`{type: 5}` for commands, `{type: 6}` for component updates) and continues in `ctx.waitUntil(...)`, then edits the original with `editOriginal(i, body)` from `lib/discord.js` (a string body becomes ephemeral-safe content). `waitUntil` is cut off ~30 s after the response. All Discord REST calls go through `dc()` (merges extra headers such as `X-Audit-Log-Reason`, and omits Content-Type for `FormData` uploads). Free-tier Workers allow ~50 subrequests per invocation, so prefer one list call (e.g. `GET /guilds/{id}/channels`, `GET /guilds/{id}` which includes roles + owner_id) over per-item fetches.
 
 ### Storage split
 - **KV**: low-write config (`cfg` for bump settings, ticket config/cooldowns/open-ticket lists/locks). KV is eventually consistent and non-atomic.

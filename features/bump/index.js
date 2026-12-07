@@ -2,7 +2,7 @@
 // 機能の入口。worker.js は features/index.js の一覧からここを呼ぶ
 import { BOARDS } from "./boards.js";
 import { fmt } from "../../lib/page.js";
-import { dc } from "../../lib/discord.js";
+import { dc, editOriginal } from "../../lib/discord.js";
 import { json, reply, canManage } from "../../lib/interactions.js";
 import { loadCfg, saveCfg, loadGuildState, deleteGuild, boardsOf } from "./store.js";
 import { backfill, runCron } from "./notify.js";
@@ -120,11 +120,7 @@ function startBackfill(i, env, ctx, gid) {
       } catch (e) {
         msg = `失敗しました（${e.message}）`;
       }
-      await fetch(`https://discord.com/api/v10/webhooks/${i.application_id}/${i.token}/messages/@original`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: msg.slice(0, 1900), allowed_mentions: { parse: [] } }),
-      });
+      await editOriginal(i, msg);
     })()
   );
 
