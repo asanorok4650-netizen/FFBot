@@ -1,5 +1,5 @@
 // /secure カテゴリ: サーバーのセキュリティ設定をまとめる(要「管理者」権限)
-//   /secure panel  … モジュールの一覧(導入状況・おまかせ導入・編集パネルへの移動)と、セキュリティログの送信先
+//   /secure panel  … モジュールの一覧(導入状況・おまかせ導入・編集パネルへの移動)と、セキュリティログの送信先、botの権限チェック(check.js)
 //   /secure ticket … チケットの編集パネル(features/ticket/panel.js)
 //   /secure verify … 認証の編集パネル(features/verify/panel.js)
 //   /secure lockdown … ロックダウンの編集パネル(features/lockdown/panel.js)
@@ -10,6 +10,7 @@ import { editOriginal } from "../../lib/discord.js";
 import { json, reply, isAdmin } from "../../lib/interactions.js";
 import { noteEmbed } from "../../lib/ui.js";
 import { loadSecure, saveSecure } from "./store.js";
+import { permCheck } from "./check.js";
 import { ticketPanel, ticketSummary, setupTicket } from "../ticket/panel.js";
 import { verifyPanel, verifySummary, setupVerify } from "../verify/panel.js";
 import { lockdownPanel, lockdownSummary } from "../lockdown/panel.js";
@@ -65,10 +66,15 @@ const PLANNED = [];
 
 // ---------- 一覧 ----------
 async function home(env, gid, note = "") {
-  const [sec, ...sums] = await Promise.all([loadSecure(env, gid), ...MODULES.map((m) => m.summary(env, gid))]);
+  const [sec, perm, ...sums] = await Promise.all([
+    loadSecure(env, gid),
+    permCheck(env, gid).catch((e) => ({ ok: false, text: `⚠️ 確認できませんでした(${e.message})` })),
+    ...MODULES.map((m) => m.summary(env, gid)),
+  ]);
   const fields = [
     ...MODULES.map((m, n) => ({ name: `${m.emoji} ${m.name}`, value: sums[n].text })),
     ...PLANNED.map((m) => ({ name: `${m.emoji} ${m.name}`, value: `🕓 準備中 — ${m.text}` })),
+    { name: `🔑 botの権限 ${perm.ok ? "✅" : "⚠️"}`, value: perm.text },
   ];
   const notInstalled = MODULES.filter((m, n) => m.setup && !sums[n].ready);
   return {

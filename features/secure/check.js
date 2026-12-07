@@ -1,0 +1,104 @@
+// /secure panel の「🔑 botの権限」: 各モジュールに必要なbotの権限と、ロールの位置が足りているかを調べる
+// Discord APIは3回だけ(サーバー情報=ロール一覧+オーナー / botのメンバー情報 / チャンネル一覧)。チャンネルごとの上書きも計算する(permsim の計算を使う)
+import { dc } from "../../lib/discord.js";
+import { basePerms, channelPerms } from "../permsim/core.js";
+import { loadSecure } from "./store.js";
+import { loadTc } from "../ticket/config.js";
+import { loadVc } from "../verify/config.js";
+import { loadLc, bitsOf } from "../lockdown/config.js";
+import { loadHc, actionOf } from "../honeypot/config.js";
+
+const b = (n) => 1n << BigInt(n);
+const NAMES = [
+  [b(10), "チャンネルを見る"],
+  [b(11), "メッセージを送信"],
+  [b(14), "埋め込みリンク"],
+  [b(15), "ファイルを添付"],
+  [b(16), "メッセージ履歴を読む"],
+  [b(4), "チャンネルの管理"],
+  [b(28), "ロールの管理"],
+  [b(13), "メッセージの管理"],
+  [b(6), "リアクションの追加"],
+  [b(35), "公開スレッドの作成"],
+  [b(36), "プライベートスレッドの作成"],
+  [b(38), "スレッドでメッセージを送信"],
+  [b(20), "ボイスに接続"],
+  [b(1), "メンバーをキック"],
+  [b(2), "メンバーをBAN"],
+  [b(40), "メンバーをタイムアウト"],
+];
+const [VIEW, SEND, EMBED, ATTACH, HISTORY, MANAGE_CHANNELS, MANAGE_ROLES, MANAGE_MESSAGES] = NAMES.map(([bit]) => bit);
+const POST = VIEW | SEND | EMBED;
+const ACTION_BIT = { ban: b(2), kick: b(1), timeout: b(40), delete: 0n };
+
+const missing = (have, need) => NAMES.filter(([bit]) => (need & bit) === bit && (have & bit) !== bit).map(([, n]) => `「${n}」`);
+
+// 各モジュールで必要なもの: guild(サーバー全体の権限)・channels([チャンネルID, 権限])・roles(botより下にあるべきロール)
+async function requirements(env, gid) {
+  const [sec, tc, vc, lc, hc] = await Promise.all([loadSecure(env, gid), loadTc(env, gid), loadVc(env, gid), loadLc(env, gid), loadHc(env, gid)]);
+  return [
+    ...(sec.logChannelId ? [{ emoji: "📝", name: "セキュリティログ", guild: 0n, channels: [[sec.logChannelId, POST]] }] : []),
+    {
+      emoji: "🎫",
+      name: "チケット",
+      guild: MANAGE_CHANNELS | MANAGE_ROLES | POST | ATTACH | HISTORY,
+      channels: [...(tc.logChannelId ? [[tc.logChannelId, POST | ATTACH | HISTORY]] : []), ...tc.posts.map((p) => [p.c, POST])],
+    },
+    {
+      emoji: "🔐",
+      name: "認証",
+      guild: MANAGE_ROLES | POST,
+      channels: vc.channelId ? [[vc.channelId, POST]] : [],
+      roles: [...vc.verifiedRoles, vc.unverifiedRole].filter(Boolean),
+    },
+    { emoji: "🚨", name: "ロックダウン", guild: MANAGE_ROLES | VIEW | bitsOf(lc) | (lc.announce ? POST : 0n) },
+    {
+      emoji: "🍯",
+      name: "ハニーポット",
+      guild: MANAGE_ROLES | MANAGE_MESSAGES | POST | (ACTION_BIT[actionOf(hc.action).kind] ?? 0n),
+      channels: hc.channels.map((id) => [id, POST | HISTORY | MANAGE_MESSAGES]),
+    },
+  ];
+}
+
+// { ok, text }(text は一覧の欄に出す文)
+export async function permCheck(env, gid) {
+  const me = env.DISCORD_APP_ID;
+  const [gr, mr, cr] = await Promise.all([dc(env, `/guilds/${gid}`), dc(env, `/guilds/${gid}/members/${me}`), dc(env, `/guilds/${gid}/channels`)]);
+  if (!gr.ok || !mr.ok || !cr.ok) return { ok: false, text: `⚠️ 確認できませんでした(${[gr, mr, cr].find((r) => !r.ok).status})` };
+  const [guild, member, channels] = await Promise.all([gr.json(), mr.json(), cr.json()]);
+  const base = basePerms(guild.roles, gid, member.roles, guild.owner_id === me);
+  const roles = new Map(guild.roles.map((r) => [r.id, r]));
+  const top = Math.max(0, ...member.roles.map((id) => roles.get(id)?.position ?? 0));
+  const byId = new Map(channels.map((c) => [c.id, c]));
+
+  const lines = [];
+  let ok = true;
+  for (const m of await requirements(env, gid)) {
+    const problems = [];
+    const g = missing(base, m.guild);
+    if (g.length) problems.push(`サーバー全体で ${g.join("")} がない`);
+    for (const [id, need] of m.channels ?? []) {
+      const ch = byId.get(id);
+      if (!ch) {
+        problems.push(`<#${id}> が見つからない`);
+        continue;
+      }
+      const c = missing(channelPerms(base, ch, gid, member.roles, me), need);
+      // サーバー全体で足りないものは上で出しているので、チャンネルで減らされているものだけ出す
+      const extra = c.filter((n) => !g.includes(n));
+      if (extra.length) problems.push(`<#${id}> で ${extra.join("")} がない`);
+    }
+    for (const id of m.roles ?? []) {
+      const r = roles.get(id);
+      if (!r) problems.push(`<@&${id}> が見つからない`);
+      else if (r.position >= top) problems.push(`<@&${id}> がbotのロールより上にある`);
+    }
+    if (problems.length) ok = false;
+    lines.push(`${m.emoji} ${m.name}: ${problems.length ? `⚠️ ${problems.join(" / ")}` : "✅"}`);
+  }
+  if (!ok) lines.push("→ サーバー設定でbotのロールに権限を足す・ロールを上に移動するか、Workerのトップページの招待リンクで招待し直してください。");
+  let text = lines.join("\n");
+  if (text.length > 1024) text = `${text.slice(0, 1020)}…`;
+  return { ok, text };
+}

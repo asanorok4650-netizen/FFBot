@@ -2,6 +2,8 @@
 // KV: honeypot:cfg:<guild> = 設定
 //     honeypot:channels    = { [チャンネルID]: サーバーID }(Gatewayが転送前の絞り込みに使う。KV.list を使わずに済むよう1キーにまとめる)
 // 警告文のメッセージIDと捕まえた数は D1(store.js)
+import { BIT, BOT_POST } from "../../lib/special.js";
+
 export const MAX_CHANNELS = 5;
 
 // 処分(メニューの選択肢)。値は "<種類>" か "<種類>:<秒>"
@@ -26,6 +28,7 @@ export const DEFAULTS = {
   dm: true, // 処分の前に、理由を本人にDMで送る
   deleteMessage: true, // 引っかかった投稿を削除する(オフなら残す。BANの「直近の投稿も削除」を選んだときは、BANで消える)
   counter: true, // 警告文に「捕まえた数」を表示する
+  permsChannels: [], // 権限を自動設定したチャンネル(次からは人の投稿があっても設定し直す)
   warningTitle: "このチャンネルに書き込まないでください",
   warning:
     "このチャンネルは、荒らし・スパムbot対策の罠です。ほかの用途には使いません。\n\nここに書き込むと、自動で **{action}** されます。**この文を読んでいるあなたは大丈夫です。何も送らないでください。**",
@@ -80,3 +83,10 @@ export const warningMessage = (cfg, caught = 0) => ({
     : [],
   allowed_mentions: { parse: [] },
 });
+
+// ハニーポットのチャンネルの権限(lib/special.js): 誰でも見られて自由に書き込める(罠なので)。botは投稿の削除もできる
+export const channelRules = (gid, appId) => [
+  { id: appId, type: 1, allow: BOT_POST | BIT.MANAGE_MESSAGES },
+  { id: gid, type: 0, allow: BIT.VIEW | BIT.SEND | BIT.HISTORY },
+];
+export const RULES_TEXT = "誰でも見られて、自由に書き込める";

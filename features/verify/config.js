@@ -2,6 +2,7 @@
 // KV: verify:cfg:<guild> = 設定
 //     verify:join        = 参加時に未認証ロールを付けるサーバーIDの配列(Gatewayが転送前の絞り込みに使う。KV.list を使わずに済むよう1キーにまとめる)
 import { colorOf } from "../../lib/ui.js";
+import { BIT, TALK, BOT_POST } from "../../lib/special.js";
 
 export const DEFAULTS = {
   method: "button", // button(ボタンのみ) / math(計算問題) / code(コード入力)
@@ -9,7 +10,9 @@ export const DEFAULTS = {
   unverifiedRole: null, // 未認証ロール(参加時に付与・認証時に解除)
   joinRole: false, // 参加時に未認証ロールを付与する(Gateway と Server Members Intent が必要)
   minAgeDays: 0, // アカウント作成からこの日数未満なら認証させない
-  channelId: null, // 最後にパネルを送ったチャンネル(おまかせ導入で作ったチャンネルを覚えておく)
+  channelId: null, // 最後にパネルを送ったチャンネル(認証チャンネル。おまかせ導入で作ったチャンネルを覚えておく)
+  permsChannel: null, // 権限を自動設定したチャンネル(次からは人の投稿があっても設定し直す)
+  posts: [], // 送信済みのパネル [{ c: チャンネルID, m: メッセージID }](文面を変えたら書き換える。lib/posted.js)
   panel: {
     title: "✅ 認証",
     description: "サーバーを利用するには、下のボタンを押して認証してください。",
@@ -68,4 +71,21 @@ export function panelMessage(cfg) {
     embeds: [{ title: p.title, description: p.description, color: colorOf(p.color), ...(p.image ? { image: { url: p.image } } : {}) }],
     components: [{ type: 1, components: [{ type: 2, style: 3, label: p.button, custom_id: "verify_go" }] }],
   };
+}
+
+// 認証チャンネルの権限(lib/special.js)。誰も発言できないようにして、
+//   参加時に未認証ロールを付けるなら: 未認証の人だけが見られる(@everyone から隠す)
+//   付けないなら: 全員が見られて、認証後に付与するロールの人からは隠す
+export function channelRules(cfg, gid, appId) {
+  const hide = joinActive(cfg);
+  return [
+    { id: appId, type: 1, allow: BOT_POST },
+    { id: gid, type: 0, deny: TALK | (hide ? BIT.VIEW : 0n), clear: hide ? 0n : BIT.VIEW },
+    ...(cfg.unverifiedRole ? [{ id: cfg.unverifiedRole, type: 0, allow: BIT.VIEW | BIT.HISTORY, deny: TALK }] : []),
+    ...cfg.verifiedRoles.map((id) => ({ id, type: 0, ...(hide ? { clear: BIT.VIEW } : { deny: BIT.VIEW }) })),
+  ];
+}
+export function rulesText(cfg) {
+  if (joinActive(cfg)) return "誰も発言できない・未認証ロールの人だけが見られる";
+  return `誰も発言できない${cfg.verifiedRoles.length ? "・認証済みの人からは見えない" : ""}`;
 }
