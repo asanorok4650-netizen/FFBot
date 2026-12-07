@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-FFBot is a Discord bot running as a single **Cloudflare Worker** (`worker.js`, plain ES modules, no build step, no npm dependencies) plus an optional always-on **Gateway relay** (`gateway/`, Node + discord.js, hosted on Render). Features: bump reminders for listing sites (ディス速 / DCafe / DISBOARD), tickets, reaction roles (`/rr`), channel permission templates (`/channelrole`), permission simulator (`/permsim`), and a gateway status command. All user-facing text, comments, commit messages and the README are in Japanese — keep that convention.
+FFBot is a Discord bot running as a single **Cloudflare Worker** (`worker.js`, plain ES modules, no build step, no npm dependencies) plus an optional always-on **Gateway relay** (`gateway/`, Node + discord.js, hosted on Render). Features: bump reminders for listing sites (ディス速 / DCafe / DISBOARD), a `/secure` hub of security modules (tickets today; verify / lockdown / honeypot planned), reaction roles (`/rr`), channel permission templates (`/channelrole`), permission simulator (`/permsim`), and a gateway status command. All user-facing text, comments, commit messages and the README are in Japanese — keep that convention.
 
 ## Commands
 
@@ -24,7 +24,7 @@ Worker env: `DISCORD_TOKEN` (secret), `DISCORD_PUBLIC_KEY`, `DISCORD_APP_ID`, op
 ### Feature plug-in model
 `worker.js` only routes; each feature lives in `features/<name>/` and is registered by one line in `features/index.js`. A feature module's `index.js` exports:
 
-- `command` — slash command definition (spread `base` from `lib/command.js`: Manage Guild only, guild-only)
+- `command` — slash command definition (spread `base` from `lib/command.js`: Manage Guild only, guild-only). Optional: `ticket` has none (its settings live under `/secure ticket`; it only handles `ticket_` components)
 - `handleCommand(i, env, ctx)` — routed by `i.data.name`
 - `prefix` + `handleComponent(i, env, ctx)` — buttons/selects/modals routed by `custom_id.startsWith(prefix)`; prefixes must be unique (`ticket_`, `rr:`, `cr:`, `ps:` …)
 - `scheduled(env)` — called every minute by cron (features run sequentially)
@@ -46,6 +46,11 @@ Typical file split per feature: `command.js` (definition), `index.js` (entry/han
 Board definitions (bot ID, keyword, cooldown, command mention) live in `features/bump/boards.js` and are shared with the Gateway. Detection searches `textOf(m)` (JSON of content + embeds + components) so board message format differences don't matter.
 
 The Worker cron also pings `GATEWAY_HEALTH_URL` every 5 min to keep the Render free instance awake.
+
+### /secure modules
+`features/secure/index.js` is a hub (`/secure panel`, admin-only via `isAdmin`) listing `MODULES`; each module supplies `summary` (one line for the overview), `open` (its edit panel) and `setup` (おまかせ導入 that creates channels/roles). A module's edit panel lives with the feature (e.g. `features/ticket/panel.js`) and uses `sc:home` for its back button. `secureLog(env, gid, embed)` in `features/secure/store.js` posts to the guild's security log channel (KV `secure:cfg:<guild>`). Keep the `ticket_` custom_id prefix stable: already-posted ticket panels depend on it.
+
+When adding a permission a feature needs, also add it to `PERMS` in `lib/page.js` (the invite link).
 
 ### Other
 `lib/page.js` renders the public landing page (invite link) for any unmatched route — it must not expose guild data.

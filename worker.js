@@ -3,7 +3,7 @@ import { features } from "./features/index.js";
 import { verifySignature, json, reply } from "./lib/interactions.js";
 import { renderLanding } from "./lib/page.js";
 
-const byCommand = (name) => features.find((f) => f.command.name === name);
+const byCommand = (name) => features.find((f) => f.command?.name === name);
 const byCustomId = (id) => features.find((f) => f.prefix && id.startsWith(f.prefix));
 
 // Gateway(Render)からのリクエストか(共有シークレットで認証する)
