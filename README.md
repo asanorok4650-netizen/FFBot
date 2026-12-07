@@ -32,11 +32,20 @@
   - 参加時に未認証ロールを付与するには Gateway(Render)が必要。Developer Portal で **Server Members Intent** を有効にしてから、Renderの環境変数 `ENABLE_GUILD_MEMBERS=1` を設定する(`/gateway check` で確認できる)
   - 未認証の人から他のチャンネルを隠すのは、各チャンネルの権限で行う(`/channelrole panel` で未認証ロールに deny を一括設定できる)
   - おまかせ導入では、ロール「未認証」「認証済み」と、未認証の人だけが見られるチャンネル「✅認証」を作り、認証パネルを送って参加時の付与をオンにする
-- ロックダウン・ハニーポットは準備中
+- `/secure lockdown` ロックダウン(緊急時に @everyone の送信などを、対象のチャンネルでまとめて止める)のパネルを開く
+  - 止めるもの: 送信(常に)+ スレッドの作成 / リアクション / ボイスの接続 から選ぶ
+  - 対象: すべてのチャンネル、または選んだカテゴリの中だけ。除外するチャンネル・カテゴリ(最大10)も選べる
+  - 各チャンネルにお知らせを投稿する(オン / オフ、文面は編集可)。開始時の理由はお知らせとログに載る
+  - 開始・解除の前に、表示されたコードを入力する確認画面が出る
+  - 解除すると、ロックで止めた権限だけをロック前の状態に戻す(ロック中に変えたほかの権限はそのまま)
+  - チャンネルが多いときは、最初の分をすぐ処理して、残りは1分ごとに自動で進む(パネルの「🔄 更新」で進捗を確認)
+- ハニーポットは準備中
 
 チケットには、botに「チャンネルの管理」「チャンネルを見る」「メッセージを送信」「埋め込みリンク」「ファイルを添付」「メッセージ履歴を読む」権限が必要(管理者権限なら不要)。
 
 認証には、botに「ロールの管理」権限と、付与・解除するロールより上にあるbotのロールが必要。
+
+ロックダウンには、botに「ロールの管理」権限と、止める権限(送信・スレッド・リアクション・ボイスの接続)をbot自身が持っていることが必要(管理者権限なら不要)。
 
 以前の `/ticket` コマンドは `/secure ticket` に移行した。送信済みのチケット作成パネルのボタンと、保存済みの設定はそのまま使える。
 
@@ -93,6 +102,7 @@ features/
   secure/                 /secure(入口 index.js、コマンド定義 command.js、共通設定・セキュリティログ store.js)
   ticket/                 チケット(動作 index.js、設定 config.js、/secure ticket の編集パネル panel.js)
   verify/                 認証(動作・参加時のロール index.js、設定 config.js、/secure verify の編集パネル panel.js)
+  lockdown/               ロックダウン(入口・cron index.js、処理 core.js、設定 config.js、D1 store.js、/secure lockdown のパネル panel.js)
   permsim/                /permsim(入口 index.js、コマンド定義 command.js、権限の計算 core.js)
   rr/                     /rr(入口 index.js、コマンド定義 command.js、リアクション処理 realtime.js、D1 store.js、絵文字 emoji.js)
   channelrole/            /channelrole(入口 index.js、コマンド定義 command.js、権限の上書き core.js、D1 store.js)

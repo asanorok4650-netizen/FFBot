@@ -6,7 +6,8 @@
 // 問題の答えは保存しない。「サーバー・ユーザー・期限・答え」の署名を custom_id に入れ、送信された答えで署名を作り直して照合する
 import { dc, editOriginal } from "../../lib/discord.js";
 import { json, reply } from "../../lib/interactions.js";
-import { label, textInput, modalValues, str } from "../../lib/ui.js";
+import { label, textInput, modalValues } from "../../lib/ui.js";
+import { sign, rand, randomCode, normalize, expOf, expired } from "../../lib/challenge.js";
 import { secureLog } from "../secure/store.js";
 import { loadVc, joinGuilds, joinActive, isReady } from "./config.js";
 import { handlePanel } from "./panel.js";
@@ -22,20 +23,7 @@ export async function gatewayTargets(env) {
   return { guildIds: await joinGuilds(env) };
 }
 
-// ---------- 署名(答えを保存せずに照合する) ----------
-const enc = new TextEncoder();
-let signKey;
-const keyOf = (env) =>
-  (signKey ??= crypto.subtle.importKey("raw", enc.encode(`ffbot-verify:${env.DISCORD_TOKEN}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]));
-async function sign(env, text) {
-  const b = new Uint8Array(await crypto.subtle.sign("HMAC", await keyOf(env), enc.encode(text)));
-  return [...b.slice(0, 12)].map((x) => x.toString(16).padStart(2, "0")).join("");
-}
-const normalize = (s) => str(s).toUpperCase().replace(/\s+/g, "");
-
 // ---------- 問題 ----------
-const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 見間違えやすい文字(I, O, 0, 1)は使わない
-const rand = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
 
 function challenge(method) {
   if (method === "math") {
@@ -44,7 +32,7 @@ function challenge(method) {
     const plus = rand(2) === 0;
     return { question: `${a} ${plus ? "+" : "-"} ${b} = ?(数字で入力)`, answer: String(plus ? a + b : a - b) };
   }
-  const code = Array.from({ length: 6 }, () => CODE_CHARS[rand(CODE_CHARS.length)]).join("");
+  const code = randomCode(6);
   return { question: `次のコードを入力: ${code}`, answer: code };
 }
 
@@ -118,8 +106,8 @@ export async function handleComponent(i, env, ctx) {
     if (cfg.method === "button") return grantLater(i, env, ctx, cfg);
 
     const c = challenge(cfg.method);
-    const exp = (Date.now() + CHALLENGE_MS).toString(36);
-    const sig = await sign(env, `${gid}:${uid}:${exp}:${c.answer}`);
+    const exp = expOf(CHALLENGE_MS);
+    const sig = await sign(env, "verify", `${gid}:${uid}:${exp}:${c.answer}`);
     return json({
       type: 9,
       data: {
@@ -132,9 +120,9 @@ export async function handleComponent(i, env, ctx) {
 
   if (id.startsWith("verify_ans:")) {
     const [, exp, sig] = id.split(":");
-    if (!exp || !sig || parseInt(exp, 36) < Date.now()) return reply("時間切れです。もう一度ボタンを押してください。");
+    if (!sig || expired(exp)) return reply("時間切れです。もう一度ボタンを押してください。");
     const answer = normalize(modalValues(i).answer);
-    if ((await sign(env, `${gid}:${uid}:${exp}:${answer}`)) !== sig) return reply("答えが違います。もう一度ボタンを押して、新しい問題に答えてください。");
+    if ((await sign(env, "verify", `${gid}:${uid}:${exp}:${answer}`)) !== sig) return reply("答えが違います。もう一度ボタンを押して、新しい問題に答えてください。");
     const cfg = await loadVc(env, gid);
     const problem = precheck(i, cfg);
     if (problem) return reply(problem);

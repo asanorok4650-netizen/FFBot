@@ -11,7 +11,7 @@ export { command } from "./command.js";
 export { handleGatewayEvent } from "./realtime.js";
 
 // cron(毎分)で呼ばれる
-export const scheduled = (env) => runCron(env);
+export const scheduled = (env, budget) => runCron(env, { budget });
 
 // Gateway(Render)が転送前の絞り込みに使う一覧: { [サーバーID]: { channelId, botIds } }
 // 設定済みのサーバー・通知チャンネル・有効なボードのbotだけを転送すれば足りる
