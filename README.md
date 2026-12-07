@@ -40,6 +40,14 @@ botには「チャンネルの管理」「チャンネルを見る」「メッ�
 
 実体はチャンネルの「権限の上書き」で、このコマンドが扱う権限以外のビットは変えない。
 
+### /gateway カテゴリ
+
+- `/gateway check` Worker と Gateway(Render)の設定・接続を確認する(結果は実行した人にだけ見える)
+  - `GATEWAY_SECRET` / `GATEWAY_HEALTH_URL` が設定されているか
+  - Worker → Render の応答時間、Discord Gateway への接続状態・ping・稼働時間
+  - Render → Worker の疎通(シークレットが一致しているか)
+  - Render がスリープから復帰した直後は、応答に時間がかかることがある(数分後にもう一度実行)
+
 ### /permsim カテゴリ(要「チャンネルの管理」+「ロールの管理」)
 
 特定のロール・メンバーから、チャンネルがどう見えるか・どんな操作ができるかを埋め込みで表示する(設定は変えない。結果は実行した人にだけ見える)。
@@ -67,6 +75,8 @@ features/
   permsim/                /permsim(入口 index.js、コマンド定義 command.js、権限の計算 core.js)
   rr/                     /rr(入口 index.js、コマンド定義 command.js、リアクション処理 realtime.js、D1 store.js、絵文字 emoji.js)
   channelrole/            /channelrole(入口 index.js、コマンド定義 command.js、権限の上書き core.js、D1 store.js)
+  gateway/                /gateway(接続確認)と、Gatewayからのイベントの受け口
+gateway/                  Render で常駐する Discord Gateway の中継(gateway/README.md)
 scripts/register-commands.mjs   各機能の command を集めて登録
 ```
 
@@ -78,6 +88,8 @@ scripts/register-commands.mjs   各機能の command を集めて登録
 - `DISCORD_PUBLIC_KEY` アプリの Public Key(署名検証用)
 - `DISCORD_APP_ID` アプリの Application ID(招待リンク用)
 - `SUBREQUEST_BUDGET` 任意。1回のcronで使うサブリクエスト数の上限(無料枠は既定の35、有料プランなら900など)
+- `POLL_EVERY_MIN` 任意。cronでチャンネルのメッセージを取得してbumpを探す間隔(分、既定10)。Gatewayの取りこぼし対策の予備なので、Gatewayを使わない場合は 1 にする
+- `GATEWAY_SECRET` (シークレット) / `GATEWAY_HEALTH_URL` Gateway(Render)を使うときに設定(gateway/README.md)
 
 ## デプロイ手順
 

@@ -1,5 +1,6 @@
 // /gateway カテゴリ: Worker ↔ Render(Gateway) の設定・接続の確認(/gateway check)
 import { json, reply, canManage } from "../../lib/interactions.js";
+import { editOriginal } from "../../lib/discord.js";
 
 export { command } from "./command.js";
 
@@ -16,11 +17,7 @@ export async function handleCommand(i, env, ctx) {
       } catch (e) {
         msg = `確認中にエラーが発生しました（${e.message}）`;
       }
-      await fetch(`https://discord.com/api/v10/webhooks/${i.application_id}/${i.token}/messages/@original`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: msg.slice(0, 1900), allowed_mentions: { parse: [] } }),
-      });
+      await editOriginal(i, msg);
     })()
   );
   return json({ type: 5, data: { flags: 64 } });

@@ -2,12 +2,12 @@
 //   /channelrole panel : チャット上のダッシュボード(セレクトメニュー)で、複数のチャンネル×複数のロールをまとめて設定・確認する
 // 実体はチャンネルの「権限の上書き」(Discord側が正本)。ダッシュボードの選択中の内容だけ、D1(cr_sessions)に一時保存する
 import { json, reply } from "../../lib/interactions.js";
-import { allowed, applyMode, describeOverwrites, loadChannel, loadFail, LABEL, MEANING, MODE_OPTIONS } from "./core.js";
+import { editOriginal } from "../../lib/discord.js";
+import { allowed, applyMode, describeOverwrites, loadChannels, loadFail, LABEL, MEANING, MODE_OPTIONS } from "./core.js";
 import { getSession, patchSession } from "./store.js";
 
 export { command } from "./command.js";
 
-const API = "https://discord.com/api/v10";
 export const prefix = "cr:"; // ダッシュボードの部品の custom_id の先頭
 
 // 一度に適用できる件数(チャンネル×ロール)。Workerのリクエストあたりの外部呼び出し上限を超えないようにする
@@ -82,11 +82,7 @@ function later(i, ctx, st, work) {
         console.error(e);
         note = `失敗しました（${e.message}）`;
       }
-      await fetch(`${API}/webhooks/${i.application_id}/${i.token}/messages/@original`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(view(st, note)),
-      });
+      await editOriginal(i, view(st, note));
     })()
   );
   return json({ type: 6 });
@@ -117,15 +113,17 @@ export async function handleComponent(i, env, ctx) {
     if (!ready(st)) return json({ type: 7, data: view(st, "⚠️ チャンネル・ロール・モードをすべて選んでください。") });
     if (pairs > MAX_PAIRS) return json({ type: 7, data: view(st, `⚠️ 一度に設定できるのは${MAX_PAIRS}件までです(今回は${pairs}件)。選択を減らすか、分けて適用してください。`) });
     return later(i, ctx, st, async () => {
+      const { byId, error } = await loadChannels(env, gid);
+      if (error) return `❌ ${loadFail(error)}`;
       const memo = {};
       const lines = [];
       const errors = new Set();
       let botNote = false;
       for (const chId of st.channels) {
-        const { ch, error } = await loadChannel(env, gid, chId);
+        const ch = byId.get(chId);
         if (!ch) {
           lines.push(`❌ <#${chId}>`);
-          errors.add(loadFail(error));
+          errors.add(loadFail(404));
           continue;
         }
         const ok = [];
@@ -157,11 +155,13 @@ export async function handleComponent(i, env, ctx) {
   if (id === "cr:show") {
     if (!st.channels.length) return json({ type: 7, data: view(st, "⚠️ チャンネルを選んでください。") });
     return later(i, ctx, st, async () => {
+      const { byId, error } = await loadChannels(env, gid);
+      if (error) return `❌ ${loadFail(error)}`;
       const out = ["**現在の設定**"];
       for (const chId of st.channels) {
-        const { ch, error } = await loadChannel(env, gid, chId);
+        const ch = byId.get(chId);
         if (!ch) {
-          out.push(`<#${chId}>: ${loadFail(error)}`);
+          out.push(`<#${chId}>: ${loadFail(404)}`);
           continue;
         }
         const lines = describeOverwrites(ch, gid, st.roles); // ロールを選んでいればそのロールだけ、未選択なら設定されているものすべて

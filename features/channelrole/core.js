@@ -1,8 +1,7 @@
 // /channelrole の共通部分: 権限ビット、チャンネルの取得、権限の上書き(permission overwrite)の設定
-// スラッシュコマンド(set / show)とダッシュボード(panel)の両方から使う
+// /channelrole のダッシュボード(panel)と /permsim のパネルから使う
 import { dc } from "../../lib/discord.js";
 
-const API = "https://discord.com/api/v10";
 
 // 権限ビット(Discordの権限は64ビットなので BigInt で扱う)
 export const P = {
@@ -67,9 +66,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function setOverwrite(env, chId, id, type, allow, deny, reason) {
   const empty = allow === 0n && deny === 0n;
   for (let n = 0; n < 3; n++) {
-    const r = await fetch(`${API}/channels/${chId}/permissions/${id}`, {
+    const r = await dc(env, `/channels/${chId}/permissions/${id}`, {
       method: empty ? "DELETE" : "PUT",
-      headers: { Authorization: `Bot ${env.DISCORD_TOKEN}`, "Content-Type": "application/json", "X-Audit-Log-Reason": encodeURIComponent(reason) },
+      headers: { "X-Audit-Log-Reason": encodeURIComponent(reason) },
       ...(empty ? {} : { body: JSON.stringify({ type, allow: String(allow), deny: String(deny) }) }),
     });
     if (r.status === 429) {
@@ -82,16 +81,20 @@ export async function setOverwrite(env, chId, id, type, allow, deny, reason) {
   return { ok: false, status: 429 };
 }
 
-// チャンネルを取得する(種類と、現在の権限の上書きを見るため)。このサーバーのチャンネルでなければエラー
-export async function loadChannel(env, gid, chId) {
-  const r = await dc(env, `/channels/${chId}`);
+// サーバーのチャンネルをまとめて取得する(種類と、現在の権限の上書きを見るため)。{ byId: Map<チャンネルID, チャンネル> } か { error: status }
+// チャンネルごとに取得するより、一度に何件選ばれていてもDiscord APIの呼び出しが1回で済む
+export async function loadChannels(env, gid) {
+  const r = await dc(env, `/guilds/${gid}/channels`);
   if (!r.ok) return { error: r.status };
-  const ch = await r.json();
-  return ch.guild_id === gid ? { ch } : { error: 404 };
+  return { byId: new Map((await r.json()).map((ch) => [ch.id, ch])) };
 }
 
 export const loadFail = (status) =>
-  status === 403 ? "チャンネルを見られませんでした。botにそのチャンネルの「チャンネルを見る」権限があるか確認してください。" : `チャンネルを取得できませんでした(${status})。`;
+  status === 404
+    ? "チャンネルが見つかりませんでした。削除されたか、botにそのチャンネルの「チャンネルを見る」権限がない可能性があります。"
+    : status === 403
+      ? "チャンネル一覧を取得できませんでした。botの権限を確認してください。"
+      : `チャンネルを取得できませんでした(${status})。`;
 
 export const setFail = (status) =>
   status === 403
