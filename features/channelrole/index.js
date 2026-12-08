@@ -1,6 +1,6 @@
 // /channelrole カテゴリ: チャンネルごとに、ロールが「見られる・送信できる(allow)」「見られるが送信できない(read-only)」「見えない(deny)」を設定する
-//   /channelrole panel : チャット上のダッシュボード(セレクトメニュー)で、複数のチャンネル×複数のロールをまとめて設定・確認する
-// 実体はチャンネルの「権限の上書き」(Discord側が正本)。ダッシュボードの選択中の内容だけ、D1(cr_sessions)に一時保存する
+//   /channelrole panel : チャット上のパネル(セレクトメニュー)で、複数のチャンネル×複数のロールをまとめて設定・確認する
+// 実体はチャンネルの「権限の上書き」(Discord側が正本)。パネルの選択中の内容だけ、D1(cr_sessions)に一時保存する
 import { json, reply } from "../../lib/interactions.js";
 import { editOriginal } from "../../lib/discord.js";
 import { allowed, applyMode, describeOverwrites, loadChannels, loadFail, LABEL, MEANING, MODE_OPTIONS } from "./core.js";
@@ -8,7 +8,7 @@ import { getSession, patchSession } from "./store.js";
 
 export { command } from "./command.js";
 
-export const prefix = "cr:"; // ダッシュボードの部品の custom_id の先頭
+export const prefix = "cr:"; // パネルの部品の custom_id の先頭
 
 // 一度に適用できる件数(チャンネル×ロール)。Workerのリクエストあたりの外部呼び出し上限を超えないようにする
 const MAX_CHANNELS = 10;
@@ -18,7 +18,7 @@ const CH_TYPES = [0, 2, 4, 5, 13, 15];
 
 const R = (ids) => ids.map((id) => `<@&${id}>`).join(" ");
 
-// ---------- ダッシュボードの見た目 ----------
+// ---------- パネルの見た目 ----------
 const ready = (st) => Boolean(st.mode && st.channels.length && st.roles.length);
 
 function components(st) {
@@ -49,10 +49,10 @@ function components(st) {
   ];
 }
 
-// ダッシュボードのメッセージ本体(選択中の内容 + 任意の結果・注意書き)
+// パネルのメッセージ本体(選択中の内容 + 任意の結果・注意書き)
 function view(st, note = "") {
   const lines = [
-    "**チャンネルロール ダッシュボード**",
+    "**チャンネルロール**",
     `チャンネル: ${st.channels.length ? st.channels.map((c) => `<#${c}>`).join(" ") : "(未選択)"}`,
     `ロール: ${st.roles.length ? R(st.roles) : "(未選択)"}`,
     `モード: ${st.mode ? `${LABEL[st.mode]} — ${MEANING[st.mode]}` : "(未選択)"}`,
@@ -70,8 +70,8 @@ export async function handleCommand(i) {
   return json({ type: 4, data: { ...view({ channels: [], roles: [], mode: null }), flags: 64 } });
 }
 
-// ---------- ダッシュボードの操作(セレクトメニュー・ボタン) ----------
-// 適用・確認は時間がかかるので、先に「変更なし」で応答(type 6)して、あとからダッシュボードのメッセージを書き換える
+// ---------- パネルの操作(セレクトメニュー・ボタン) ----------
+// 適用・確認は時間がかかるので、先に「変更なし」で応答(type 6)して、あとからパネルのメッセージを書き換える
 function later(i, ctx, st, work) {
   ctx.waitUntil(
     (async () => {

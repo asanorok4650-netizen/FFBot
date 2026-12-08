@@ -7,6 +7,7 @@ import { loadTc } from "../ticket/config.js";
 import { loadVc } from "../verify/config.js";
 import { loadLc, bitsOf } from "../lockdown/config.js";
 import { loadHc, actionOf } from "../honeypot/config.js";
+import { loadBg } from "../botgroup/config.js";
 
 const b = (n) => 1n << BigInt(n);
 const NAMES = [
@@ -35,7 +36,7 @@ const missing = (have, need) => NAMES.filter(([bit]) => (need & bit) === bit && 
 
 // 各モジュールで必要なもの: guild(サーバー全体の権限)・channels([チャンネルID, 権限])・roles(botより下にあるべきロール)
 async function requirements(env, gid) {
-  const [sec, tc, vc, lc, hc] = await Promise.all([loadSecure(env, gid), loadTc(env, gid), loadVc(env, gid), loadLc(env, gid), loadHc(env, gid)]);
+  const [sec, tc, vc, lc, hc, bg] = await Promise.all([loadSecure(env, gid), loadTc(env, gid), loadVc(env, gid), loadLc(env, gid), loadHc(env, gid), loadBg(env, gid)]);
   return [
     ...(sec.logChannelId ? [{ emoji: "📝", name: "セキュリティログ", guild: 0n, channels: [[sec.logChannelId, POST]] }] : []),
     {
@@ -59,6 +60,7 @@ async function requirements(env, gid) {
       channels: hc.channels.map((id) => [id, POST | HISTORY | MANAGE_MESSAGES]),
     },
     { emoji: "🔍", name: "権限スキャン(権限を外す)", guild: MANAGE_ROLES },
+    ...(bg.roleId ? [{ emoji: "🤖", name: "Botグループ", guild: MANAGE_ROLES, roles: [bg.roleId] }] : []),
   ];
 }
 

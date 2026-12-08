@@ -3,7 +3,7 @@
 //   rr_bindings = メッセージ×絵文字ごとの割り当て { 付与するロール, 外すロール }(ロールIDのJSON配列)
 //   rr_groups   = 排他ロールグループ(サーバー内で、ロール1つにつき1グループ)
 //   rr_lock     = 同じ人のリアクションを1件ずつ処理するための目印
-//   rr_sessions = /rr dashboard の選択中の内容(ダッシュボードのメッセージIDごと)
+//   rr_sessions = /rr panel の選択中の内容(パネルのメッセージIDごと)
 
 const list = (s) => {
   try {
@@ -103,7 +103,7 @@ export const setGroupExact = (env, gid, name, roleIds) =>
 export const deleteGroup = (env, gid, name) =>
   env.DB.prepare("DELETE FROM rr_groups WHERE guild_id = ?1 AND group_name = ?2").bind(gid, name).run();
 
-// ---- ダッシュボードの選択中の内容 ----
+// ---- パネルの選択中の内容 ----
 // セレクトメニューの操作では、変えたメニューの値だけが届くので、他の選択はここから復元する
 const DAY = 24 * 60 * 60 * 1000;
 const COLS = {

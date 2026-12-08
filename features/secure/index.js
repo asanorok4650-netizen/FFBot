@@ -5,6 +5,7 @@
 //   /secure lockdown … ロックダウンの編集パネル(features/lockdown/panel.js)
 //   /secure honeypot … ハニーポットの編集パネル(features/honeypot/panel.js)
 //   /secure permscan … 権限スキャンのパネル(features/permscan/panel.js)
+//   /secure botgroup … Botグループの編集パネル(features/botgroup/panel.js)
 // モジュールを増やすときは MODULES に1つ足し、編集パネルの「← 一覧に戻る」ボタンを sc:home にする
 // custom_id: sc:home(一覧) / sc:mod(モジュールを選ぶ) / sc:log(ログの送信先) / sc:setup:<モジュール>(おまかせ導入)
 import { editOriginal } from "../../lib/discord.js";
@@ -17,6 +18,7 @@ import { verifyPanel, verifySummary, setupVerify } from "../verify/panel.js";
 import { lockdownPanel, lockdownSummary } from "../lockdown/panel.js";
 import { honeypotPanel, honeypotSummary, setupHoneypot } from "../honeypot/panel.js";
 import { permscanPanel, permscanSummary } from "../permscan/panel.js";
+import { botgroupPanel, botgroupSummary, setupBotgroup } from "../botgroup/panel.js";
 
 export { command } from "./command.js";
 export const prefix = "sc:";
@@ -70,6 +72,15 @@ const MODULES = [
     summary: permscanSummary,
     open: (env, gid, note, opts = {}) => permscanPanel(env, gid, note, opts),
     // 導入作業はいらない(setup なし)
+  },
+  {
+    key: "botgroup",
+    name: "Botグループ",
+    emoji: "🤖",
+    description: "サーバーのbot全員に、共通のBotロール(権限なし)を自動で付ける",
+    summary: botgroupSummary,
+    open: (env, gid, note) => botgroupPanel(env, gid, note),
+    setup: setupBotgroup,
   },
 ];
 // 準備中のモジュール(一覧に表示だけする)。例: { emoji: "🧪", name: "名前", text: "説明" }

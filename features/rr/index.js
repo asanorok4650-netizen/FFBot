@@ -1,7 +1,7 @@
-// /rr カテゴリ: リアクションロール。設定は /rr dashboard のダッシュボードで行う
+// /rr カテゴリ: リアクションロール。設定は /rr panel のパネルで行う
 //   ・メッセージIDごとに、絵文字 → { 付与するロール(複数), 外すロール(複数) } を割り当てる
 //   ・排他ロールグループ: 同じグループのロールは1つだけ持てる。最後に取ったものを残し、以前のものは外す
-// リアクションの検知はGateway(Render)→ realtime.js、保存はD1(store.js)。ダッシュボードの選択中の内容は rr_sessions に一時保存する
+// リアクションの検知はGateway(Render)→ realtime.js、保存はD1(store.js)。パネルの選択中の内容は rr_sessions に一時保存する
 import { dc, editOriginal } from "../../lib/discord.js";
 import { pokeGateway } from "../../lib/gateway.js";
 import { roleProblems } from "../../lib/roles.js";
@@ -25,7 +25,7 @@ import {
 
 export { command } from "./command.js";
 export { handleGatewayEvent } from "./realtime.js";
-export const prefix = "rr:"; // ダッシュボードの部品の custom_id の先頭
+export const prefix = "rr:"; // パネルの部品の custom_id の先頭
 
 const MAX_BINDINGS = 20; // Discordは1つのメッセージに付けられる絵文字が20種類まで
 const MAX_LIST = 24; // セレクトメニューの選択肢は25個まで(1つは「新規」用)
@@ -46,7 +46,7 @@ const plain = (label) => String(label ?? "").replace(/^<a?:(\w+):\d+>$/, ":$1:")
 const cut = (s, n = 100) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 const LINK = /^https?:\/\/(?:\w+\.)?discord(?:app)?\.com\/channels\/(\d+)\/(\d+)\/(\d+)\/?$/;
-// メッセージリンク → { channelId, messageId }。IDだけのときは、ダッシュボードを開いたチャンネルのメッセージとみなす
+// メッセージリンク → { channelId, messageId }。IDだけのときは、パネルを開いたチャンネルのメッセージとみなす
 function parseMessage(i, s) {
   const t = String(s ?? "").trim();
   const m = t.match(LINK);
@@ -71,7 +71,7 @@ function modalValue(i) {
   return "";
 }
 
-// ---------- ダッシュボードの見た目 ----------
+// ---------- パネルの見た目 ----------
 const withDefaults = (ids) => (ids.length ? { default_values: ids.map((id) => ({ id, type: "role" })) } : {});
 const button = (custom_id, label, style, disabled = false) => ({ type: 2, style, custom_id, label, disabled });
 
@@ -85,7 +85,7 @@ async function mainView(env, gid, st, note) {
   const unsavedTarget = st.target && !cur;
 
   // ---- 本文 ----
-  const lines = ["**リアクションロール ダッシュボード**"];
+  const lines = ["**リアクションロール**"];
   if (all.length) {
     lines.push(`登録済みのメッセージ(${all.length}件)`);
     all.forEach((p, n) => lines.push(`${n + 1}. ${linkOf(gid, p.channelId, p.messageId)} ${p.bindings.map((b) => b.label).join(" ")}`));
@@ -205,18 +205,18 @@ async function groupView(env, gid, st, note) {
 
 const render = (env, gid, st, note = "") => (st.view === "group" ? groupView(env, gid, st, note) : mainView(env, gid, st, note));
 
-// ---------- /rr dashboard(要「サーバーの管理」権限) ----------
+// ---------- /rr panel(要「サーバーの管理」権限) ----------
 export async function handleCommand(i, env) {
   if (!i.guild_id) return reply("サーバーの中で使ってください。");
   if (!canManage(i)) return reply("このコマンドには「サーバーの管理」権限が必要です。");
   const sub = i.data.options?.[0]?.name;
-  if (sub !== "dashboard") return reply("未対応のコマンドです。");
+  if (sub !== "panel") return reply("未対応のコマンドです。");
   const st = await getSession(env, null); // 空の状態
   return json({ type: 4, data: { ...(await render(env, i.guild_id, st)), flags: 64 } });
 }
 
-// ---------- ダッシュボードの操作 ----------
-// 時間がかかる操作は、先に「変更なし」で応答(type 6)して、あとからダッシュボードを書き換える
+// ---------- パネルの操作 ----------
+// 時間がかかる操作は、先に「変更なし」で応答(type 6)して、あとからパネルを書き換える
 function later(i, env, ctx, work) {
   ctx.waitUntil(
     (async () => {
@@ -241,13 +241,13 @@ export async function handleComponent(i, env, ctx) {
   const gid = i.guild_id;
   const id = i.data.custom_id ?? "";
 
-  // 全削除の確認(ダッシュボードとは別の確認用メッセージ)
+  // 全削除の確認(パネルとは別の確認用メッセージ)
   if (id.startsWith("rr:clearok:")) return confirmClear(i, env, ctx, id.slice("rr:clearok:".length));
   if (id === "rr:clearno") return json({ type: 7, data: { content: "キャンセルしました。", components: [] } });
 
   const mid = i.message?.id;
   let st = await getSession(env, mid);
-  // 変えた項目を保存して、ダッシュボードをすぐ書き換える(type 7)
+  // 変えた項目を保存して、パネルをすぐ書き換える(type 7)
   const update = async (patch, note = "") => {
     if (patch) {
       await patchSession(env, mid, patch);
@@ -268,7 +268,7 @@ export async function handleComponent(i, env, ctx) {
     }
     case "rr:m_msg": {
       const t = parseMessage(i, modalValue(i));
-      if (!t) return update(null, "⚠️ メッセージは、このサーバーのメッセージリンクか、ダッシュボードを開いたチャンネルのメッセージIDで指定してください。");
+      if (!t) return update(null, "⚠️ メッセージは、このサーバーのメッセージリンクか、パネルを開いたチャンネルのメッセージIDで指定してください。");
       const known = await getPanel(env, t.messageId);
       if (known && known.guild_id !== gid) return update(null, "⚠️ そのメッセージは、別のサーバーで使われています。");
       if (known) return update({ target: t.messageId, targetChannel: known.channel_id, ...RESET_EMOJI }, "登録済みのメッセージを開きました。");
@@ -331,7 +331,7 @@ export async function handleComponent(i, env, ctx) {
         type: 4,
         data: {
           flags: 64,
-          content: `${linkOf(gid, p.channel_id, st.target)} の割り当てをすべて削除します。よろしいですか?(ダッシュボードは削除後に選び直してください)`,
+          content: `${linkOf(gid, p.channel_id, st.target)} の割り当てをすべて削除します。よろしいですか?(パネルは削除後に選び直してください)`,
           allowed_mentions: { parse: [] },
           components: [{ type: 1, components: [button(`rr:clearok:${st.target}`, "すべて削除", 4), button("rr:clearno", "キャンセル", 2)] }],
         },
@@ -468,7 +468,7 @@ function confirmClear(i, env, ctx, target) {
             if (api) await dc(env, `/channels/${p.channel_id}/messages/${target}/reactions/${api}/@me`, { method: "DELETE" }).catch(() => {});
           }
           await pokeGateway(env);
-          msg = `割り当てを${bs.length}件削除しました。ダッシュボードでメッセージを選び直してください。`;
+          msg = `割り当てを${bs.length}件削除しました。パネルでメッセージを選び直してください。`;
         }
       } catch (e) {
         msg = `失敗しました（${e.message}）`;
