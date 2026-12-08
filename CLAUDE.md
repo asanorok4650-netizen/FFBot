@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-FFBot is a Discord bot running as a single **Cloudflare Worker** (`worker.js`, plain ES modules, no build step, no npm dependencies) plus an optional always-on **Gateway relay** (`gateway/`, Node + discord.js, hosted on Render). Features: bump reminders for listing sites (ディス速 / DCafe / DISBOARD), a `/secure` hub of security modules (tickets, verify, lockdown, honeypot, permscan, botgroup), reaction roles (`/rr`), channel permission templates (`/channelrole`), permission simulator (`/permsim`), and a gateway status command. All user-facing text, comments, commit messages and the README are in Japanese — keep that convention.
+FFBot is a Discord bot running as a single **Cloudflare Worker** (`worker.js`, plain ES modules, no build step, no npm dependencies) plus an optional always-on **Gateway relay** (`gateway/`, Node + discord.js, hosted on Render). Features: bump reminders for listing sites (ディス速 / DCafe / DISBOARD), a `/secure` hub of security modules (tickets, verify, lockdown, honeypot, permscan, botgroup), reaction roles (`/rr`), channel permission templates (`/channelrole`), permission simulator (`/permsim`), and a gateway status command. All user-facing text, comments, commit messages and the README are in Japanese — keep that convention. Feature changes usually update `README.md` (command docs, the ファイル構成 tree) and this file in the same commit.
 
 ## Commands
 
@@ -18,7 +18,7 @@ There is no test suite, linter, or bundler.
 - Gateway deploys: Render auto-deploy is off; `.github/workflows/deploy-gateway.yml` calls the Render deploy hook (secret `RENDER_DEPLOY_HOOK_URL`) daily at 03:00 JST, only if `gateway/`, `features/bump/boards.js` or `lib/discord.js` changed since tag `gateway-deployed` (manual run with `force` for urgent deploys). The Worker still deploys on every merge, so it is newer than the Gateway for up to a day: keep the Worker compatible with the previous Gateway. If `gateway/index.js` starts importing another repo file, add it to `PATHS` in that workflow.
 - Gateway locally: `npm install --prefix gateway && node gateway/index.js` from the **repo root** (it imports `features/bump/boards.js` and `lib/discord.js`). Needs `DISCORD_TOKEN`, `WORKER_URL`, `GATEWAY_SECRET`, optional `ENABLE_MESSAGE_CONTENT=1` / `ENABLE_GUILD_MEMBERS=1` (privileged intents: setting one without enabling it in the Developer Portal makes login fail).
 
-Worker env: `DISCORD_TOKEN` (secret), `DISCORD_PUBLIC_KEY`, `DISCORD_APP_ID`, optional `SUBREQUEST_BUDGET` (default 35, for the free-tier 50 subrequest limit per invocation), `GATEWAY_SECRET`, `GATEWAY_HEALTH_URL`. Bindings: `KV` and `DB` (D1 `ffbot`).
+Worker env: `DISCORD_TOKEN` (secret), `DISCORD_PUBLIC_KEY`, `DISCORD_APP_ID`, optional `SUBREQUEST_BUDGET` (default 35, for the free-tier 50 subrequest limit per invocation), `POLL_EVERY_MIN` (fallback cron history-poll interval in minutes, default 10; set 1 when running without the Gateway), `GATEWAY_SECRET`, `GATEWAY_HEALTH_URL`. Discord's Interactions Endpoint URL is `https://<worker>/interactions`. Bindings: `KV` and `DB` (D1 `ffbot`).
 
 ## Architecture
 
