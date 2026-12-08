@@ -1,0 +1,84 @@
+name: Deploy Gateway (Render)
+
+# Gateway(Render)を、毎日 午前3時(日本時間)にデプロイする。
+# デプロイのたびに Discord Gateway へ接続し直すので、レート制限(429)で止まっても影響の小さい時間にまとめる。
+# Worker(Cloudflare)は、これまでどおりマージごとの自動デプロイのまま(Discordに接続し直さないので429とは関係ない)。
+#
+# 必要な設定(gateway/README.md の「デプロイ」):
+#   ・Render: サービスの Settings で Auto-Deploy をオフにする
+#   ・GitHub: シークレット RENDER_DEPLOY_HOOK_URL に、Render の Deploy Hook の URL を登録する
+#
+# 前回のデプロイから Gateway に関係するファイル(下の PATHS)が変わっていなければ、何もしない(不要な接続し直しを増やさないため)。
+# どこまでデプロイしたかは、タグ gateway-deployed で覚える。
+# 急ぐときは Actions タブ → このワークフロー → Run workflow で、すぐデプロイできる(force で変更がなくてもデプロイ)。
+on:
+  schedule:
+    - cron: "0 18 * * *" # 18:00 UTC = 午前3時(日本時間)。GitHub側の混雑で数分〜数十分遅れることがある
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "変更がなくてもデプロイする"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # タグ gateway-deployed を更新するため
+
+concurrency:
+  group: deploy-gateway
+  cancel-in-progress: false
+
+env:
+  TAG: gateway-deployed
+  # Gateway が使うファイル。gateway/index.js がリポジトリの別のファイルを import するようになったら、ここに足す
+  PATHS: gateway features/bump/boards.js lib/discord.js
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 前回デプロイしたコミット(タグ)との差分を見るため
+
+      - name: 前回のデプロイからの変更を確認
+        id: check
+        run: |
+          # Render はデプロイフックで、設定したブランチ(既定ブランチ)の最新をデプロイする。差分もそのブランチで見る
+          if [ "$GITHUB_REF_NAME" != "${{ github.event.repository.default_branch }}" ]; then
+            echo "::error::既定ブランチ(${{ github.event.repository.default_branch }})で実行してください(いま: $GITHUB_REF_NAME)"
+            exit 1
+          fi
+          git fetch --tags --force
+          if [ "${{ inputs.force }}" = "true" ]; then
+            echo "force が指定されたので、変更の有無にかかわらずデプロイします"
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          elif ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "前回のデプロイの記録(タグ $TAG)がないので、デプロイします"
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "$TAG" HEAD -- $PATHS; then
+            echo "前回のデプロイ($(git rev-parse --short "$TAG"))から Gateway に関係する変更がないので、デプロイしません"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Gateway に関係する変更:"
+            git log --oneline "$TAG..HEAD" -- $PATHS
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Render のデプロイフックを呼ぶ
+        if: steps.check.outputs.deploy == 'true'
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::error::シークレット RENDER_DEPLOY_HOOK_URL が未設定です(gateway/README.md の「デプロイ」を参照)"
+            exit 1
+          fi
+          curl -fsS -X POST "$HOOK" -o /dev/null
+          echo "Render にデプロイを依頼しました($(git rev-parse --short HEAD))"
+
+      - name: デプロイしたコミットを記録
+        if: steps.check.outputs.deploy == 'true'
+        run: |
+          git tag -f "$TAG" HEAD
+          git push -f origin "refs/tags/$TAG"

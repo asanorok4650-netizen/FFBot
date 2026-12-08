@@ -1,4 +1,4 @@
-// /secure honeypot の編集パネル(管理者のみ)。/secure panel(features/secure)の一覧からも開く
+// ハニーポットの編集パネル(管理者のみ)。/secure panel(features/secure)の一覧のメニューから開く
 //
 // パネルの部品:
 //   1. ハニーポットのチャンネル(最大5)  2. 処分  3. 処分しないロール(最大10)
@@ -119,7 +119,7 @@ async function applyChannels(env, gid, cfg, who, force = false) {
   const notes = [];
   let permsChannels = cfg.permsChannels.filter((id) => cfg.channels.includes(id));
   for (const id of cfg.channels) {
-    const res = await applyRules(env, id, channelRules(gid, env.DISCORD_APP_ID), `/secure honeypot: チャンネルの権限 (${who})`, { force: force || permsChannels.includes(id) });
+    const res = await applyRules(env, id, channelRules(gid, env.DISCORD_APP_ID), `/secure panel(ハニーポット): チャンネルの権限 (${who})`, { force: force || permsChannels.includes(id) });
     if (res.ok && !res.skipped && !permsChannels.includes(id)) permsChannels = [...permsChannels, id];
     notes.push(rulesNote(res, id, RULES_TEXT));
   }
@@ -178,7 +178,7 @@ export async function setupHoneypot(i, env) {
   if (!cfg.channels.length) {
     const r = await dc(env, `/guilds/${gid}/channels`, {
       method: "POST",
-      headers: { "X-Audit-Log-Reason": encodeURIComponent(`/secure honeypot の導入 (${i.member.user.username})`) },
+      headers: { "X-Audit-Log-Reason": encodeURIComponent(`/secure panel(ハニーポット): 導入 (${i.member.user.username})`) },
       body: JSON.stringify({
         name: "🍯honeypot",
         type: 0,

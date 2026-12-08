@@ -19,7 +19,7 @@ export async function syncStaffRole(env, gid, cfg, oldId, newId, who) {
   const tickets = targets.filter((c) => c !== log);
   const list = [...(log ? [log] : []), ...tickets].slice(0, MAX_CHANNELS);
 
-  const headers = { "X-Audit-Log-Reason": encodeURIComponent(`/secure ticket の対応ロール変更 (${who})`) };
+  const headers = { "X-Audit-Log-Reason": encodeURIComponent(`/secure panel(チケット): 対応ロール変更 (${who})`) };
   const perm = BigInt(PERM);
   const ow = (c, id) => (c.permission_overwrites ?? []).find((o) => o.id === id);
   let ok = 0;

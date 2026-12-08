@@ -1,4 +1,4 @@
-// 権限スキャン(/secure permscan)の設定(KV)と、高度な権限の一覧
+// 権限スキャン(/secure panel の権限スキャン)の設定(KV)と、高度な権限の一覧
 // KV: permscan:cfg:<guild> = { excludeBots, exempt }
 const b = (n) => 1n << BigInt(n);
 export const ADMIN = b(3);

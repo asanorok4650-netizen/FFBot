@@ -1,4 +1,4 @@
-// /secure botgroup の編集パネル(管理者のみ)。/secure panel(features/secure)の一覧からも開く
+// Botグループの編集パネル(管理者のみ)。/secure panel(features/secure)の一覧のメニューから開く
 //
 // パネルの部品:
 //   1. Botロール(全botに付ける共通のロール)
@@ -96,7 +96,7 @@ function syncNote(res) {
 
 // 付けて、覚えたbotを保存する(押した人の名前を監査ログに残す)
 async function runSync(env, gid, cfg, who, force) {
-  const res = await sync(env, gid, cfg, { force, limit: 25, reason: `/secure botgroup (${who})` });
+  const res = await sync(env, gid, cfg, { force, limit: 25, reason: `/secure panel(Botグループ): 付与 (${who})` });
   if (!res.error) await saveBg(env, gid, { ...(await loadBg(env, gid)), known: res.known });
   if (res.added?.length) {
     await secureLog(env, gid, { title: "🤖 Botロールを付与", description: `<@&${cfg.roleId}> を付けました: ${res.added.map((id) => `<@${id}>`).join(" ")}(${who})`, color: ROLE_BODY.color });
@@ -111,7 +111,7 @@ export async function setupBotgroup(i, env) {
   const who = i.member.user.username;
   const r = await dc(env, `/guilds/${gid}/roles`, {
     method: "POST",
-    headers: { "X-Audit-Log-Reason": encodeURIComponent(`/secure botgroup の導入 (${who})`) },
+    headers: { "X-Audit-Log-Reason": encodeURIComponent(`/secure panel(Botグループ): 導入 (${who})`) },
     body: JSON.stringify(ROLE_BODY),
   });
   if (!r.ok) throw new Error(`ロールを作れませんでした(${r.status})。botに「ロールの管理」権限があるか確認してください`);
@@ -172,7 +172,7 @@ export async function handlePanel(i, env, ctx) {
       if (!cfg.roleId) return update(env, gid);
       const r = await dc(env, `/guilds/${gid}/roles/${cfg.roleId}`, {
         method: "PATCH",
-        headers: { "X-Audit-Log-Reason": encodeURIComponent(`/secure botgroup: Botロールを権限なしに (${who})`) },
+        headers: { "X-Audit-Log-Reason": encodeURIComponent(`/secure panel(Botグループ): Botロールを権限なしに (${who})`) },
         body: JSON.stringify({ permissions: "0" }),
       });
       return update(env, gid, r.ok ? `✅ <@&${cfg.roleId}> の権限をすべて外しました(見た目だけのロールになりました)。` : `⚠️ 権限を変えられませんでした(${r.status})。botの「ロールの管理」権限と、Botロールがbotのロールより下にあるか確認してください。`);

@@ -18,7 +18,7 @@ Discord Gatewayに常時接続し、イベントをWorkerへ転送するだけ�
 - `WORKER_URL` … `https://<worker名>.<アカウント>.workers.dev`(末尾スラッシュなし)
 - `GATEWAY_SECRET` … 長いランダム文字列(Worker側と同じ値)
 - `ENABLE_MESSAGE_CONTENT` … `1`(②のbump検知から必要。Developer PortalでMessage Content Intentを有効にしてから)
-- `ENABLE_GUILD_MEMBERS` … `1`(`/secure verify` の参加時の未認証ロールで必要。Developer Portal の Bot → Privileged Gateway Intents で **Server Members Intent** を有効にしてから。有効にしないまま設定すると接続できない)
+- `ENABLE_GUILD_MEMBERS` … `1`(`/secure panel` の認証で、参加時の未認証ロールに必要。Botグループで権限なしのbotもすぐ拾うときにも使う。Developer Portal の Bot → Privileged Gateway Intents で **Server Members Intent** を有効にしてから。有効にしないまま設定すると接続できない)
 
 ## Worker側の設定
 
@@ -28,6 +28,24 @@ npx wrangler secret put GATEWAY_HEALTH_URL    # https://<renderのURL>/health
 ```
 
 `GATEWAY_HEALTH_URL`を設定すると、WorkerのCronが5分ごとにpingしてRenderのスリープを防ぎます。
+
+## デプロイ(毎日 午前3時)
+
+デプロイのたびに Discord Gateway へ接続し直すので、Render の共有IPがレート制限(429)を受けていると、しばらく接続できず全機能が止まることがあります。
+影響を小さくするため、Gateway は GitHub Actions(`.github/workflows/deploy-gateway.yml`)で **毎日 午前3時(日本時間)** にまとめてデプロイします。
+
+- 前回のデプロイから Gateway に関係するファイル(`gateway/`、`features/bump/boards.js`、`lib/discord.js`)が変わったときだけデプロイする(変わっていなければ何もしない)
+- どこまでデプロイしたかは、タグ `gateway-deployed` で覚える
+- 急ぐとき(Gateway とWorkerを同時に変える修正など)は、Actions タブ → **Deploy Gateway (Render)** → Run workflow ですぐデプロイできる(`force` で変更がなくてもデプロイ)
+- Worker(Cloudflare)は、これまでどおりマージごとに自動デプロイする(Discord に接続し直さないので 429 とは関係ない)。そのため、マージから午前3時までは Worker だけが新しい。Worker は古い Gateway からのイベントもそのまま受けられるようにしておく
+
+初回の設定:
+
+1. Render: サービスの Settings で **Auto-Deploy をオフ** にする
+2. Render: 同じ Settings の **Deploy Hook** の URL をコピーする(知っている人なら誰でもデプロイを起こせるので、リポジトリには書かない)
+3. GitHub: リポジトリの Settings → Secrets and variables → Actions に、`RENDER_DEPLOY_HOOK_URL` という名前でその URL を登録する
+
+GitHub の定期実行は、混雑で数分〜数十分遅れることがあります。また公開リポジトリでは、60日間リポジトリに動きがないと定期実行が止まります(Actions タブから再開できます)。
 
 ## 動作確認
 

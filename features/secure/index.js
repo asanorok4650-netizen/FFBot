@@ -1,13 +1,8 @@
 // /secure カテゴリ: サーバーのセキュリティ設定をまとめる(要「管理者」権限)
-//   /secure panel  … モジュールの一覧(導入状況・おまかせ導入・編集パネルへの移動)と、セキュリティログの送信先、botの権限チェック(check.js)
-//   /secure ticket … チケットの編集パネル(features/ticket/panel.js)
-//   /secure verify … 認証の編集パネル(features/verify/panel.js)
-//   /secure lockdown … ロックダウンの編集パネル(features/lockdown/panel.js)
-//   /secure honeypot … ハニーポットの編集パネル(features/honeypot/panel.js)
-//   /secure permscan … 権限スキャンのパネル(features/permscan/panel.js)
-//   /secure botgroup … Botグループの編集パネル(features/botgroup/panel.js)
-// モジュールを増やすときは MODULES に1つ足し、編集パネルの「← 一覧に戻る」ボタンを sc:home にする
-// custom_id: sc:home(一覧) / sc:mod(モジュールを選ぶ) / sc:log(ログの送信先) / sc:setup:<モジュール>(おまかせ導入)
+//   /secure panel … モジュールの一覧(導入状況・おまかせ導入・編集パネルへの移動)と、セキュリティログの送信先、botの権限チェック(check.js)
+// 各モジュールの編集パネルは、それぞれの機能の panel.js にあり、一覧のメニュー(sc:mod)から開く。サブコマンドは作らない
+// モジュールを増やすときは MODULES に1つ足し、編集パネルの「← 一覧に戻る」ボタンを sc:home にする(コマンドの登録し直しは不要)
+// custom_id: sc:home(一覧) / sc:mod(モジュールを選ぶ) / sc:log(ログの送信先) / sc:setup:<モジュール>(おまかせ導入のボタン) / sc:setupsel(おまかせ導入のメニュー)
 import { editOriginal } from "../../lib/discord.js";
 import { json, reply, isAdmin } from "../../lib/interactions.js";
 import { noteEmbed } from "../../lib/ui.js";
@@ -86,6 +81,27 @@ const MODULES = [
 // 準備中のモジュール(一覧に表示だけする)。例: { emoji: "🧪", name: "名前", text: "説明" }
 const PLANNED = [];
 
+// おまかせ導入の行。1行に並ぶボタンは5個までなので、6つ以上ならメニューにする
+function setupRow(list) {
+  if (!list.length) return [];
+  if (list.length <= 5) {
+    return [{ type: 1, components: list.map((m) => ({ type: 2, style: 1, custom_id: `sc:setup:${m.key}`, label: `${m.name}をおまかせで導入`, emoji: { name: m.emoji } })) }];
+  }
+  return [
+    {
+      type: 1,
+      components: [
+        {
+          type: 3,
+          custom_id: "sc:setupsel",
+          placeholder: `✨ おまかせで導入する(未導入 ${list.length}件)`,
+          options: list.slice(0, 25).map((m) => ({ label: `${m.name}をおまかせで導入`, value: m.key, emoji: { name: m.emoji }, description: m.description.slice(0, 100) })),
+        },
+      ],
+    },
+  ];
+}
+
 // ---------- 一覧 ----------
 async function home(env, gid, note = "") {
   const [sec, perm, ...sums] = await Promise.all([
@@ -107,7 +123,7 @@ async function home(env, gid, note = "") {
         description: [
           `**セキュリティログ:** ${sec.logChannelId ? `<#${sec.logChannelId}>` : "未設定(2つ目のメニューで設定すると、各モジュールの記録がここに届きます)"}`,
           "",
-          "1つ目のメニューで編集パネルを開けます。未導入のモジュールは、下のボタンでおまかせ導入できます(必要なチャンネル・ロールをbotが作成)。",
+          "1つ目のメニューで各モジュールの編集パネルを開けます。未導入のモジュールは、一番下でおまかせ導入できます(必要なチャンネル・ロールをbotが作成)。",
         ].join("\n"),
         color: COLOR,
         fields,
@@ -140,9 +156,7 @@ async function home(env, gid, note = "") {
           },
         ],
       },
-      ...(notInstalled.length
-        ? [{ type: 1, components: notInstalled.slice(0, 5).map((m) => ({ type: 2, style: 1, custom_id: `sc:setup:${m.key}`, label: `${m.name}をおまかせで導入`, emoji: { name: m.emoji } })) }]
-        : []),
+      ...setupRow(notInstalled),
     ],
     allowed_mentions: { parse: [] },
   };
@@ -152,11 +166,8 @@ async function home(env, gid, note = "") {
 export async function handleCommand(i, env) {
   if (!i.guild_id) return reply("サーバーの中で使ってください。");
   if (!isAdmin(i)) return reply("このコマンドには「管理者」権限が必要です。");
-  const sub = i.data.options?.[0]?.name;
-  if (sub === "panel") return json({ type: 4, data: { ...(await home(env, i.guild_id)), flags: 64 } });
-  const m = MODULES.find((x) => x.key === sub);
-  if (m) return json({ type: 4, data: { ...(await m.open(env, i.guild_id)), flags: 64 } });
-  return reply("未対応のコマンドです。");
+  // サブコマンドは panel だけ。登録し直す前の古いサブコマンド(/secure ticket など)が届いても、一覧を開く
+  return json({ type: 4, data: { ...(await home(env, i.guild_id)), flags: 64 } });
 }
 
 // ---------- 一覧の操作 ----------
@@ -179,8 +190,9 @@ export async function handleComponent(i, env, ctx) {
     return json({ type: 7, data: await home(env, gid, sec.logChannelId ? `✅ セキュリティログを <#${sec.logChannelId}> に送ります。` : "セキュリティログを止めました。") });
   }
 
-  if (id.startsWith("sc:setup:")) {
-    const m = MODULES.find((x) => x.key === id.slice("sc:setup:".length));
+  if (id.startsWith("sc:setup:") || id === "sc:setupsel") {
+    const key = id === "sc:setupsel" ? i.data.values?.[0] : id.slice("sc:setup:".length);
+    const m = MODULES.find((x) => x.key === key);
     if (!m) return reply("未対応の操作です。");
     // チャンネル作成などで時間がかかるので、先に「変更なし」で応答して、あとから導入したモジュールの編集パネルに切り替える
     ctx.waitUntil(

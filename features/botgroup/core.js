@@ -58,7 +58,7 @@ export function roleIssue(d, roleId, gid) {
 
 // 検出したbotにBotロールを付ける。force: 前に付けた(known)botにも付け直す(持っているのが分かるbotは除く)
 // limit: 付与に使ってよいDiscord APIの回数。戻り値: { error } か { added, failed, rest(回数が足りず残ったbot), known(更新後), used, d }
-export async function sync(env, gid, cfg, { force = false, limit = 40, reason = "/secure botgroup" } = {}) {
+export async function sync(env, gid, cfg, { force = false, limit = 40, reason = "/secure panel(Botグループ)" } = {}) {
   const d = await detect(env, gid, cfg.roleId);
   let used = d.membersOk ? 2 : 3;
   if (d.error) return { error: `サーバー情報を取得できませんでした(${d.error})`, used: 1 };

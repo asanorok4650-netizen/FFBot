@@ -1,4 +1,4 @@
-// /secure permscan のパネル(管理者のみ)。/secure panel(features/secure)の一覧からも開く
+// 権限スキャンのパネル(管理者のみ)。/secure panel(features/secure)の一覧のメニューから開く
 // 高度な権限(管理者・サーバーの管理・ロールの管理 など。config.js DANGER)を持つロールを探して警告し、選んだロールから権限を外せる
 //
 // パネルの部品:
@@ -168,7 +168,7 @@ async function changeRole(env, gid, rid, bits, remove, who) {
   const label = rid === gid ? "@everyone" : `<@&${rid}>`;
   const r = await dc(env, `/guilds/${gid}/roles/${rid}`, {
     method: "PATCH",
-    headers: { "X-Audit-Log-Reason": encodeURIComponent(`/secure permscan: 権限を${remove ? "外す" : "戻す"} (${who})`) },
+    headers: { "X-Audit-Log-Reason": encodeURIComponent(`/secure panel(権限スキャン): 権限を${remove ? "外す" : "戻す"} (${who})`) },
     body: JSON.stringify({ permissions: String(next) }),
   });
   if (!r.ok) {

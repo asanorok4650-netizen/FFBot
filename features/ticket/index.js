@@ -1,5 +1,5 @@
 // チケットの動作: パネルのボタン → モーダル → 専用チャンネル。閉じるとログ(と添付ファイル)をログチャンネルに送ってから削除する
-// 設定は /secure ticket の編集パネル(panel.js)で行う。このモジュールにスラッシュコマンドはない(/ticket は /secure ticket に移行した)
+// 設定は /secure panel のチケットの編集パネル(panel.js)で行う。このモジュールにスラッシュコマンドはない(/ticket は /secure panel のチケット に移行した)
 // 送信済みのパネルのボタン(ticket_open など)を動かし続けるため、custom_id の先頭は ticket_ のまま
 // KV: ticket:cfg:<guild> = 設定(config.js) / ticket:cd:<guild>:<user> = クールタイム終了時刻(TTL付き)
 //     ticket:open:<guild>:<user> = 開いているチケットのチャンネルIDの配列(JSON。同時に開ける数の制限用。KV.list を使わずに済むよう1キーにまとめている)

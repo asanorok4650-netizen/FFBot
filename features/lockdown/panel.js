@@ -1,4 +1,4 @@
-// /secure lockdown の編集パネル(管理者のみ)。/secure panel(features/secure)の一覧からも開く
+// ロックダウンの編集パネル(管理者のみ)。/secure panel(features/secure)の一覧のメニューから開く
 // 開始・解除は影響が大きいので、表示したコードを入力する確認画面(モーダル)を挟む
 //
 // パネルの部品:

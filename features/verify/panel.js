@@ -1,4 +1,4 @@
-// /secure verify の編集パネル(管理者のみ)。/secure panel(features/secure)の一覧からも開く
+// 認証の編集パネル(管理者のみ)。/secure panel(features/secure)の一覧のメニューから開く
 //
 // パネルの部品(最大5行):
 //   1. 認証後に付与するロール(最大5)  2. 未認証ロール(参加時に付与・認証時に解除)  3. 方式
@@ -24,7 +24,7 @@ const HIDE_NOTE = "未認証の人から他のチャンネルを隠すには、�
 // force: 人の投稿があるチャンネルでも設定する(「🔒 チャンネルの権限」ボタン。一度設定したチャンネル cfg.permsChannel も同じ扱い)
 async function applyChannel(env, gid, cfg, channelId, who, force = false) {
   if (!channelId) return { note: "", applied: false };
-  const res = await applyRules(env, channelId, channelRules(cfg, gid, env.DISCORD_APP_ID), `/secure verify: 認証チャンネルの権限 (${who})`, {
+  const res = await applyRules(env, channelId, channelRules(cfg, gid, env.DISCORD_APP_ID), `/secure panel(認証): 認証チャンネルの権限 (${who})`, {
     force: force || cfg.permsChannel === channelId,
   });
   return { note: rulesNote(res, channelId, rulesText(cfg)), applied: res.ok && !res.skipped };
@@ -101,7 +101,7 @@ export async function verifyPanel(env, gid, note = "") {
 export async function setupVerify(i, env) {
   const gid = i.guild_id;
   const cfg = await loadVc(env, gid);
-  const headers = { "X-Audit-Log-Reason": encodeURIComponent(`/secure verify の導入 (${i.member.user.username})`) };
+  const headers = { "X-Audit-Log-Reason": encodeURIComponent(`/secure panel(認証): 導入 (${i.member.user.username})`) };
   const post = async (path, body, what) => {
     const r = await dc(env, path, { method: "POST", headers, body: JSON.stringify(body) });
     if (!r.ok) throw new Error(`${what}を作れませんでした(${r.status})。botに「ロールの管理」「チャンネルの管理」権限があるか確認してください`);

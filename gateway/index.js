@@ -12,7 +12,7 @@ const {
   WORKER_URL, // 例: https://ffbot.<account>.workers.dev (末尾スラッシュなし)
   GATEWAY_SECRET, // Worker側の GATEWAY_SECRET と同じ値
   ENABLE_MESSAGE_CONTENT, // "1" でMESSAGE_CONTENT特権インテントを要求する(②のbump検知で必要)
-  ENABLE_GUILD_MEMBERS, // "1" でGUILD_MEMBERS特権インテントを要求する(/secure verify の参加時の未認証ロールで必要。Developer PortalでServer Members Intentを有効にしてから)
+  ENABLE_GUILD_MEMBERS, // "1" でGUILD_MEMBERS特権インテントを要求する(/secure panel の認証で、参加時の未認証ロールに必要。Developer PortalでServer Members Intentを有効にしてから)
   PORT = "10000",
 } = process.env;
 
@@ -78,15 +78,15 @@ async function requestCatchup(reason) {
 
 // ---- 転送先の一覧(設定済みのサーバー・通知チャンネル・対象のbot、リアクションロールのメッセージ) ----
 // Workerの /internal/targets から取る。まだ取れていない間(null)は絞らず全部転送する(取りこぼさないため)
-// 設定を変えたときは、Workerが /refresh を呼んで、すぐに取り直させる(/bump /rr /secure verify /secure honeypot /secure botgroup)
+// 設定を変えたときは、Workerが /refresh を呼んで、すぐに取り直させる(/bump /rr、/secure panel の認証・ハニーポット・Botグループ)
 // bumpだけは、弾く前に(60秒に1回まで)取り直して判定し直す(bump botの成功メッセージは数が少ないので、取り直しても負担にならない)
 const REFRESH_MS = 5 * 60_000;
 const MISS_REFRESH_MS = 60_000;
 let targets = null; // { [guildId]: { channelId, botIds } }
 let rrMessages = null; // Set<message_id>: リアクションロールを割り当てたメッセージ
-let verifyGuilds = null; // Set<guild_id>: 参加時に未認証ロールを付けるサーバー(/secure verify)
-let honeypotChannels = null; // Set<channel_id>: ハニーポットのチャンネル(/secure honeypot)
-let botgroupGuilds = null; // Set<guild_id>: botにBotロールを自動で付けるサーバー(/secure botgroup)
+let verifyGuilds = null; // Set<guild_id>: 参加時に未認証ロールを付けるサーバー(/secure panel の認証)
+let honeypotChannels = null; // Set<channel_id>: ハニーポットのチャンネル(/secure panel のハニーポット)
+let botgroupGuilds = null; // Set<guild_id>: botにBotロールを自動で付けるサーバー(/secure panel のBotグループ)
 let lastRefresh = 0;
 let refreshing = null;
 
@@ -186,7 +186,7 @@ client.on("raw", async (p) => {
   });
 });
 
-// ---- ハニーポット(/secure honeypot): ハニーポットのチャンネルへの、人による投稿だけ転送する(本文は送らない) ----
+// ---- ハニーポット(/secure panel のハニーポット): ハニーポットのチャンネルへの、人による投稿だけ転送する(本文は送らない) ----
 client.on("raw", async (p) => {
   if (p.t !== "MESSAGE_CREATE") return;
   const d = p.d;
@@ -198,7 +198,7 @@ client.on("raw", async (p) => {
   await send({ type: "HONEYPOT", guild_id: d.guild_id, channel_id: d.channel_id, message_id: d.id, author_id: d.author.id, roles: d.member?.roles ?? [] });
 });
 
-// ---- Botグループ(/secure botgroup): botが入ったら BOT_JOIN として転送する ----
+// ---- Botグループ(/secure panel のBotグループ): botが入ったら BOT_JOIN として転送する ----
 // botの参加(GUILD_MEMBER_ADD。Server Members Intent が必要)と、botの管理ロールの作成(GUILD_ROLE_CREATE。特権インテント不要)の両方で拾う。
 // 同じbotで2回送らないよう、転送済みを覚えておく。一覧がまだ取れていない(null)間は送らない(Worker側のcronが1時間以内に拾う)
 async function sendBotJoin(guildId, botId) {
@@ -214,7 +214,7 @@ client.on("raw", async (p) => {
   if (p.t === "GUILD_MEMBER_ADD" && p.d?.user?.bot) await sendBotJoin(p.d.guild_id, p.d.user.id);
 });
 
-// ---- 認証(/secure verify): 参加時に未認証ロールを付けるサーバーの参加だけ転送する ----
+// ---- 認証(/secure panel の認証): 参加時に未認証ロールを付けるサーバーの参加だけ転送する ----
 client.on("raw", async (p) => {
   if (p.t !== "GUILD_MEMBER_ADD") return;
   const d = p.d;
