@@ -134,7 +134,7 @@ Botグループには、botに「ロールの管理」権限と、Botロール�
 
 ```
 worker.js                 振り分けだけ(コマンド名・custom_id の先頭で機能を選ぶ)
-lib/                      共通部品(Discord API・署名検証・コマンドの共通設定・案内ページ、送信済みパネルの書き換え posted.js、特殊なチャンネルの権限 special.js)
+lib/                      共通部品(Discord API・署名検証・コマンドの共通設定・案内ページ、送信済みパネルの書き換え posted.js、特殊なチャンネルの権限 special.js、1回の処理の中で同じ読み込みをまとめる memo.js)
 features/
   index.js                機能の一覧(新しい機能はここに1行足す)
   bump/                   /bump(入口 index.js、コマンド定義 command.js、編集パネル panel.js、検知・通知 notify.js、KV・D1 store.js、掲示板 boards.js)

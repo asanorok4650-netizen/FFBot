@@ -9,6 +9,7 @@
 import { dc, send, editOriginal } from "../../lib/discord.js";
 import { json, reply, isAdmin } from "../../lib/interactions.js";
 import { label, textInput, modalValues, str, noteEmbed } from "../../lib/ui.js";
+import { direct } from "../../lib/memo.js";
 import { pokeGateway } from "../../lib/gateway.js";
 import { applyRules, rulesNote, toOverwrites } from "../../lib/special.js";
 import { loadHc, saveHc, ACTIONS, actionOf, warningMessage, channelRules, RULES_TEXT, MAX_CHANNELS } from "./config.js";
@@ -20,8 +21,8 @@ const GATEWAY_NOTE = "ハニーポットは Gateway(Render)が動いている間
 const NO_D1 = "⚠️ D1のマイグレーション(migrations/006-honeypot.sql)が未適用のため、カウンターと警告文の書き換えが使えません。";
 
 // /secure panel の一覧に出す1行
-export async function honeypotSummary(env, gid) {
-  const cfg = await loadHc(env, gid);
+export async function honeypotSummary(env, gid, once = direct) {
+  const cfg = await once(loadHc, env, gid);
   if (!cfg.channels.length) return { ready: false, text: "⬜ 未導入(チャンネルが未設定)" };
   return { ready: true, text: `✅ 導入済み — ${C(cfg.channels)} / 処分 ${actionOf(cfg.action).label}` };
 }
@@ -118,8 +119,17 @@ export async function honeypotPanel(env, gid, note = "") {
 async function applyChannels(env, gid, cfg, who, force = false) {
   const notes = [];
   let permsChannels = cfg.permsChannels.filter((id) => cfg.channels.includes(id));
+  // 2つ以上なら、チャンネルの今の権限は一覧から1回で取る(取れない・一覧にないチャンネルは、applyRules がチャンネルごとに取る)
+  const byId = new Map();
+  if (cfg.channels.length > 1) {
+    const r = await dc(env, `/guilds/${gid}/channels`);
+    if (r.ok) for (const c of await r.json()) byId.set(c.id, c);
+  }
   for (const id of cfg.channels) {
-    const res = await applyRules(env, id, channelRules(gid, env.DISCORD_APP_ID), `/secure panel(ハニーポット): チャンネルの権限 (${who})`, { force: force || permsChannels.includes(id) });
+    const res = await applyRules(env, id, channelRules(gid, env.DISCORD_APP_ID), `/secure panel(ハニーポット): チャンネルの権限 (${who})`, {
+      force: force || permsChannels.includes(id),
+      channel: byId.get(id) ?? null,
+    });
     if (res.ok && !res.skipped && !permsChannels.includes(id)) permsChannels = [...permsChannels, id];
     notes.push(rulesNote(res, id, RULES_TEXT));
   }

@@ -59,6 +59,12 @@ export const allowed = (i) => {
 
 export const findOw = (ch, id) => ch.permission_overwrites?.find((o) => o.id === id);
 
+// 書き込んだ上書きを、手元のチャンネル情報にも反映する(同じ処理の中で、同じチャンネルを続けて見るときに、書き込み済みを判断できるように)
+function remember(ch, id, type, allow, deny) {
+  const rest = (ch.permission_overwrites ?? []).filter((o) => o.id !== id);
+  ch.permission_overwrites = allow === 0n && deny === 0n ? rest : [...rest, { id, type, allow: String(allow), deny: String(deny) }];
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 監査ログに残す理由を付けて、上書きを設定する(allow と deny がどちらも 0 なら上書き自体を消す)
@@ -122,20 +128,32 @@ export async function applyMode(i, env, ch, roleId, mode, memo = {}, { type = 0,
 
   // deny で、@everyone やbotが持っているロールを見えなくすると、bot自身もそのチャンネルを見られなくなって、あとから直せなくなるおそれがある。
   // 先にbot自身のメンバー別の上書きで、見る権限を確保しておく
+  // (すでに見る権限を許可していれば書き込まない。同じチャンネルで複数のロールを deny するときも、書き込むのは1回だけ)
   let botNote = false;
   if (mode === "deny" && type === 0 && (roleId === gid || (await botHasRole(env, i, roleId, memo)))) {
     const ob = findOw(ch, i.application_id);
-    const r = await setOverwrite(env, ch.id, i.application_id, 1, BigInt(ob?.allow ?? 0) | P.VIEW, BigInt(ob?.deny ?? 0) & ~P.VIEW, reason);
-    if (!r.ok) return { ok: false, error: setFail(r.status) };
-    botNote = true;
+    const a0 = BigInt(ob?.allow ?? 0);
+    const d0 = BigInt(ob?.deny ?? 0);
+    if ((a0 & P.VIEW) === 0n || (d0 & P.VIEW) !== 0n) {
+      const r = await setOverwrite(env, ch.id, i.application_id, 1, a0 | P.VIEW, d0 & ~P.VIEW, reason);
+      if (!r.ok) return { ok: false, error: setFail(r.status) };
+      remember(ch, i.application_id, 1, a0 | P.VIEW, d0 & ~P.VIEW);
+      botNote = true;
+    }
   }
 
   // このコマンドが扱うビットだけを入れ替え、ほかのビット(リアクション・ファイル添付など)は元のまま残す
   const old = findOw(ch, roleId);
-  const allow = (BigInt(old?.allow ?? 0) & ~managed) | m.allow;
-  const deny = (BigInt(old?.deny ?? 0) & ~managed) | m.deny;
+  const a0 = BigInt(old?.allow ?? 0);
+  const d0 = BigInt(old?.deny ?? 0);
+  const allow = (a0 & ~managed) | m.allow;
+  const deny = (d0 & ~managed) | m.deny;
+  // 今と同じなら書き込まない(上書きがないチャンネルの reset も含む)
+  if (allow === a0 && deny === d0) return { ok: true, botNote };
   const r = await setOverwrite(env, ch.id, roleId, type, allow, deny, reason);
-  return r.ok ? { ok: true, botNote } : { ok: false, error: setFail(r.status) };
+  if (!r.ok) return { ok: false, error: setFail(r.status) };
+  remember(ch, roleId, type, allow, deny);
+  return { ok: true, botNote };
 }
 
 // 現在の状態を行にする。onlyIds を指定すると、そのロールだけ(設定がないものも表示)、省略すると、このコマンドが扱う権限を含む上書きすべて

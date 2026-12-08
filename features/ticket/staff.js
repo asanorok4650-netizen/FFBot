@@ -4,7 +4,7 @@
 import { dc } from "../../lib/discord.js";
 import { PERM } from "./config.js";
 
-const MAX_CHANNELS = 20; // 1チャンネルで最大2回呼ぶので、Discord APIの呼び出し回数の上限(無料プランは1回の処理で約50回)に収める
+const MAX_CHANNELS = 20; // 1チャンネルで最大2回呼ぶので(付与済み・上書きなしなら呼ばない)、Discord APIの呼び出し回数の上限(無料プランは1回の処理で約50回)に収める
 
 const isTicket = (c) => c.type === 0 && c.name?.startsWith("ticket-") && c.topic?.startsWith("チケット: ");
 
@@ -28,10 +28,13 @@ export async function syncStaffRole(env, gid, cfg, oldId, newId, who) {
     let good = true;
     if (newId) {
       const cur = ow(c, newId);
-      const allow = (BigInt(cur?.allow ?? 0) | perm).toString();
-      const deny = (BigInt(cur?.deny ?? 0) & ~perm).toString();
-      const res = await dc(env, `/channels/${c.id}/permissions/${newId}`, { method: "PUT", headers, body: JSON.stringify({ type: 0, allow, deny }) });
-      good &&= res.ok;
+      const a0 = BigInt(cur?.allow ?? 0);
+      const d0 = BigInt(cur?.deny ?? 0);
+      // すでに PERM を全部許可している(拒否もない)チャンネルには書き込まない
+      if ((a0 & perm) !== perm || (d0 & perm) !== 0n) {
+        const res = await dc(env, `/channels/${c.id}/permissions/${newId}`, { method: "PUT", headers, body: JSON.stringify({ type: 0, allow: (a0 | perm).toString(), deny: (d0 & ~perm).toString() }) });
+        good &&= res.ok;
+      }
     }
     const prev = oldId && ow(c, oldId);
     if (prev) {

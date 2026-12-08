@@ -93,19 +93,26 @@ export async function handleGatewayEvent(event, env) {
   if (roles.some((r) => cfg.exemptRoles.includes(r))) return;
   if (uid === env.DISCORD_APP_ID) return;
 
+  // 投稿は(削除する設定なら)毎回消す
+  const deletePost = () =>
+    cfg.deleteMessage
+      ? dc(env, `/channels/${event.channel_id}/messages/${event.message_id}`, { method: "DELETE", headers: { "X-Audit-Log-Reason": reasonOf(event.channel_id) } })
+      : null;
+
+  // 連投: 処分・DM・ログは1分に1回だけ(KVは原子的ではないので、ほぼ同時の数件は重なることがある)。
+  // 記録があるのは、1分以内に管理者でないと確かめて処分した人だけなので、サーバー情報は取り直さずに投稿を消すだけにする(連投の数だけ取得しないため)
+  const hitKey = `honeypot:hit:${gid}:${uid}`;
+  if (await env.KV.get(hitKey)) {
+    await deletePost();
+    return;
+  }
+
   const gr = await dc(env, `/guilds/${gid}`);
   const guild = gr.ok ? await gr.json() : null;
   if (!guild) return console.error(`honeypot: guild ${gid} の情報を取得できませんでした (${gr.status})`);
   if (isStaff(guild, uid, roles)) return; // 管理者が試しに書き込んだときなど
 
-  // 投稿は(削除する設定なら)毎回消す
-  const del = cfg.deleteMessage
-    ? await dc(env, `/channels/${event.channel_id}/messages/${event.message_id}`, { method: "DELETE", headers: { "X-Audit-Log-Reason": reasonOf(event.channel_id) } })
-    : null;
-
-  // 連投: 処分・DM・ログは1分に1回だけ(KVは原子的ではないので、ほぼ同時の数件は重なることがある)
-  const hitKey = `honeypot:hit:${gid}:${uid}`;
-  if (await env.KV.get(hitKey)) return;
+  const del = await deletePost();
   await env.KV.put(hitKey, "1", { expirationTtl: 60 });
 
   const a = actionOf(cfg.action);
