@@ -8,6 +8,7 @@ import { reply } from "../../lib/interactions.js";
 import { secureLog } from "../secure/store.js";
 import { loadHc, channelIndex, actionOf, actionName, warningMessage } from "./config.js";
 import { addCaught } from "./store.js";
+import { issueWarning } from "../warn/core.js";
 import { handlePanel } from "./panel.js";
 
 export const prefix = "honeypot_";
@@ -116,15 +117,38 @@ export async function handleGatewayEvent(event, env) {
   await env.KV.put(hitKey, "1", { expirationTtl: 60 });
 
   const a = actionOf(cfg.action);
-  const dmSent = cfg.dm && a.kind !== "delete" ? await notify(env, uid, guild.name, cfg).catch(() => false) : null;
-  const failed = await punish(env, gid, uid, cfg, event.channel_id);
+  // 警告の加算: 警告として記録し、DM・処分は警告の設定(自動処分)に任せる(ハニーポットのDMは送らない)
+  let warned = null;
+  if (a.kind === "warn") {
+    try {
+      warned = await issueWarning(env, {
+        gid,
+        channelId: null, // ハニーポットのチャンネルには警告文を出さない
+        moderator: { id: env.DISCORD_APP_ID, username: "ハニーポット" },
+        user: { id: uid },
+        inGuild: true,
+        reason: `ハニーポット(<#${event.channel_id}>)への投稿`,
+        points: a.points,
+        link: del === null ? `https://discord.com/channels/${gid}/${event.channel_id}/${event.message_id}` : undefined,
+        source: "ハニーポット",
+        guildName: guild.name,
+      });
+    } catch (e) {
+      console.error(`honeypot: 警告を記録できませんでした(${e.message})`);
+      warned = { error: e.message };
+    }
+  }
+  const dmSent = cfg.dm && a.kind !== "delete" && a.kind !== "warn" ? await notify(env, uid, guild.name, cfg).catch(() => false) : null;
+  const failed = warned ? (warned.error ? "警告を記録できません。D1のマイグレーション 007-warn.sql を確認してください" : warned.failed) : await punish(env, gid, uid, cfg, event.channel_id);
   if (!failed) await countUp(env, gid, event.channel_id, cfg);
 
   await secureLog(env, gid, {
     title: failed ? "⚠️ ハニーポット: 処分に失敗" : "🍯 ハニーポット",
     description: [
       `<@${uid}>(${uid})が <#${event.channel_id}> に投稿しました`,
-      `処分: ${a.label}${failed ? ` → 失敗(${failed})。botの権限(BAN・キック・タイムアウト)と、botのロールが相手より上にあるか確認してください` : ""}`,
+      warned && !warned.error
+        ? `処分: 警告 #${warned.id}(+${a.points}点 → Lv.${warned.level})${warned.step ? ` / 自動処分: ${warned.actionText}` : ""}`
+        : `処分: ${a.label}${failed ? ` → 失敗(${failed})${warned ? "" : "。botの権限(BAN・キック・タイムアウト)と、botのロールが相手より上にあるか確認してください"}` : ""}`,
       del === null
         ? `投稿: 残しています(https://discord.com/channels/${gid}/${event.channel_id}/${event.message_id})`
         : `投稿の削除: ${del.ok || del.status === 404 ? "済み" : `失敗(${del.status})。botの「メッセージの管理」権限を確認してください`}`,

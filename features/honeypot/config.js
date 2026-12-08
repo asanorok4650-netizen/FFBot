@@ -18,6 +18,8 @@ export const ACTIONS = [
   { value: "timeout:86400", label: "タイムアウト 1日", kind: "timeout", sec: 86400 },
   { value: "timeout:604800", label: "タイムアウト 7日", kind: "timeout", sec: 604800 },
   { value: "delete", label: "処分しない(記録・カウントのみ)", kind: "delete" }, // 値は以前の「投稿の削除のみ」のまま
+  // 警告(/warn)を加算する。処分は警告の自動処分(警告レベルに応じたタイムアウト・キック・BAN)に従う
+  ...[1, 2, 3, 4, 5].map((points) => ({ value: `warn:${points}`, label: `警告 +${points}点(警告レベルに応じて自動処分)`, kind: "warn", points })),
 ];
 export const actionOf = (v) => ACTIONS.find((a) => a.value === v) ?? ACTIONS[0];
 
@@ -72,6 +74,7 @@ export const warningText = (cfg) => cfg.warning.replaceAll("{action}", actionNam
 export function actionName(cfg) {
   const a = actionOf(cfg.action);
   if (a.kind === "delete") return cfg.deleteMessage ? "投稿を削除" : "記録";
+  if (a.kind === "warn") return "警告";
   return a.kind === "ban" ? "BAN" : a.kind === "kick" ? "キック" : a.label;
 }
 

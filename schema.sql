@@ -1,6 +1,6 @@
 -- bump状態のテーブル(D1: ffbot)。サーバー×ボードごとに1行
 -- 新規作成: wrangler d1 execute ffbot --remote --file=schema.sql
--- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql、004-rr-dashboard.sql、005-lockdown.sql、006-honeypot.sql、007-warn.sql)
+-- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql、004-rr-dashboard.sql、005-lockdown.sql、006-honeypot.sql、007-warn.sql、008-warn-appeal.sql)
 -- phase: watching(bump待ち) / cooldown(通知待ち) / notifying(通知を送信中。claimed_at から2分たつと別の呼び出しが取り直せる)
 -- last_seen: この時刻より後のbumpだけを拾う基準(ms) / bumped_at: 直近のbump時刻(ms) / claimed_at: 通知の送信権を取った時刻(ms)
 CREATE TABLE IF NOT EXISTS bump_state (
@@ -126,3 +126,22 @@ CREATE TABLE IF NOT EXISTS warnings (
   revoked_by   TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_warnings_user ON warnings (guild_id, user_id, created_at);
+
+-- warn_appeals: 警告への異議申し立て(警告1件につき1行。PRIMARY KEY で同じ警告の申し立ては1回だけ)
+--   state: open(審査中) / accepted(認めた=警告を取り消し) / rejected(却下)
+--   timeout_until: 申し立てのときに解除したタイムアウトの、元の終了時刻(ms。解除しなかったら NULL)。却下したら残りの時間だけタイムアウトし直す
+--   role_id: 付けている申し立て中ロール(外したら NULL)。判断がないまま timeout_until を過ぎたら、cron が外す
+CREATE TABLE IF NOT EXISTS warn_appeals (
+  warning_id    INTEGER PRIMARY KEY,
+  guild_id      TEXT    NOT NULL,
+  user_id       TEXT    NOT NULL,
+  channel_id    TEXT,
+  state         TEXT    NOT NULL DEFAULT 'open',
+  timeout_until INTEGER,
+  role_id       TEXT,
+  created_at    INTEGER NOT NULL,
+  decided_at    INTEGER,
+  decided_by    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_warn_appeals_user ON warn_appeals (guild_id, user_id, state);
+CREATE INDEX IF NOT EXISTS idx_warn_appeals_role ON warn_appeals (role_id, timeout_until);

@@ -67,8 +67,13 @@ async function requirements(env, gid, once) {
       emoji: "⚠️",
       name: "警告",
       // 自動処分に設定した処分の権限。警告文はコマンドを使ったチャンネルに出すので、チャンネルごとには調べない
-      guild: wc.steps.reduce((p, s) => p | (ACTION_BIT[warnActionOf(s.action)?.kind] ?? 0n), wc.post ? POST : 0n),
+      // 異議申し立てがオンなら、申し立てのチャンネルを作る・申し立て中ロールを付ける・タイムアウトを解除し直す権限も
+      guild: wc.steps.reduce(
+        (p, s) => p | (ACTION_BIT[warnActionOf(s.action)?.kind] ?? 0n),
+        (wc.post ? POST : 0n) | (wc.appeal && wc.appealRoleId ? MANAGE_CHANNELS | MANAGE_ROLES | ACTION_BIT.timeout | POST : 0n)
+      ),
       channels: wc.logChannelId ? [[wc.logChannelId, POST]] : [],
+      roles: wc.appeal && wc.appealRoleId ? [wc.appealRoleId] : [],
     },
   ];
 }
