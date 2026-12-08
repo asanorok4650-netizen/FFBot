@@ -26,7 +26,7 @@ Worker env: `DISCORD_TOKEN` (secret), `DISCORD_PUBLIC_KEY`, `DISCORD_APP_ID`, op
 
 - `command` — slash command definition (spread `base` from `lib/command.js`: Manage Guild only, guild-only). Optional: `ticket`, `verify`, `lockdown`, `honeypot` and `permscan` have none (their settings live under `/secure`; they only handle `ticket_` / `verify_` components). A command-less feature with `gatewayTargets` must also export `key` (its name in `/internal/targets`)
 - `handleCommand(i, env, ctx)` — routed by `i.data.name`
-- `prefix` + `handleComponent(i, env, ctx)` — buttons/selects/modals routed by `custom_id.startsWith(prefix)`; prefixes must be unique (`ticket_`, `rr:`, `cr:`, `ps:` …)
+- `prefix` + `handleComponent(i, env, ctx)` — buttons/selects/modals routed by `custom_id.startsWith(prefix)`; prefixes must be unique (`ticket_`, `rr:`, `cr:`, `ps:`, `bump:` …)
 - `scheduled(env, budget)` — called every minute by cron. Features run sequentially in `features` array order and share one `budget` (`budget.left` = Discord calls still allowed in this invocation; decrement as you use it). `lockdown` is first on purpose (emergency work before bump)
 - `gatewayTargets(env)` — data served at `GET /internal/targets` so the Gateway can filter what it forwards
 - `handleGatewayEvent(event, env, ctx)` — receives `MESSAGE_CREATE` / `MESSAGE_UPDATE` / `READY` / `REACTION_ADD` / `REACTION_REMOVE` / `MEMBER_ADD` / `HONEYPOT` / `PING`

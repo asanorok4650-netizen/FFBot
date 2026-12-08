@@ -1,5 +1,5 @@
 // /channelrole の共通部分: 権限ビット、チャンネルの取得、権限の上書き(permission overwrite)の設定
-// /channelrole のダッシュボード(panel)と /permsim のパネルから使う
+// /channelrole のパネル(panel)と /permsim のパネルから使う
 import { dc } from "../../lib/discord.js";
 
 
@@ -42,7 +42,7 @@ export const MEANING = {
   deny: "見えない(ボイスは接続も不可)",
   reset: "このコマンドで変える権限を、サーバー全体の設定に戻しました",
 };
-// ダッシュボードのモードメニューの選択肢
+// パネルのモードメニューの選択肢
 export const MODE_OPTIONS = [
   { label: "allow", value: "allow", description: "見られる・送信できる(ボイスは接続・発言)" },
   { label: "read-only", value: "read-only", description: "見られるが送信できない(ボイスは発言不可)" },

@@ -6,10 +6,11 @@
 
 ### /bump カテゴリ
 
-- `/bump setup channel role` 通知チャンネルとメンションロールを設定(roleは省略可)
-- `/bump status` 現在の設定と次の通知予定
-- `/bump disable` 停止して設定を削除
-- `/bump backfill [board]` 過去のbumpを探して通知を予約
+- `/bump panel` 編集パネルを開く。設定はすべてパネルのメニュー・ボタンで行う(結果は実行した人にだけ見える)
+  - 通知チャンネルを選ぶと、次のcron(1分以内)から監視を始める。メンションロール(選択を外すとなし)・対象の掲示板もメニューで選ぶ
+  - パネルに、掲示板ごとの状態(bump待ち / 次の通知予定)を表示する(「🔄 更新」で最新にする)
+  - 「🔎 過去のbumpを探す」で、通知チャンネルの直近300件から過去のbumpを探して通知を予約
+  - 「⏹️ 停止」で、確認のあと停止して設定を削除
 
 ### /secure カテゴリ(要「管理者」権限)
 
@@ -76,16 +77,16 @@
 
 ### /rr カテゴリ(リアクションロール)
 
-- `/rr dashboard` ダッシュボードを開く。設定はすべてダッシュボードのメニュー・ボタン・入力欄で行う
+- `/rr panel` 編集パネルを開く。設定はすべてパネルのメニュー・ボタン・入力欄で行う
   - メッセージ(リンクまたはこのチャンネルのメッセージID)を登録し、絵文字ごとに「付与するロール」「外すロール」を割り当てる(それぞれ最大10、1メッセージに絵文字20種類まで)
-  - 保存するとbotがそのメッセージにリアクションを付ける。絵文字の削除・メッセージの割り当ての全削除もダッシュボードから
+  - 保存するとbotがそのメッセージにリアクションを付ける。絵文字の削除・メッセージの割り当ての全削除もパネルから
   - 排他ロールグループ: 同じグループのロールはリアクションで1つだけ持てる(最後に取ったものが残り、以前のものは外れる。手動や他のbotでの付与には効かない)
 
 リアクションの検知には Gateway(`gateway/`、Render)が必要。botには「ロールの管理」「チャンネルを見る」「メッセージ履歴を読む」「リアクションの追加」権限が必要で、botのロールを付与するロールより上に置く。
 
 ### /channelrole カテゴリ(要「チャンネルの管理」+「ロールの管理」)
 
-- `/channelrole panel` ダッシュボードを開き、チャンネル(最大10)・ロール(最大5)・モードを選んで「適用」(一度に20件まで)。「現在の設定を確認」で今の上書きを表示
+- `/channelrole panel` 編集パネルを開き、チャンネル(最大10)・ロール(最大5)・モードを選んで「適用」(一度に20件まで)。「現在の設定を確認」で今の上書きを表示
   - `allow` 見られる・送信できる(ボイスは接続・発言)
   - `read-only` 見られるが送信・スレッド作成はできない(ボイスは接続できるが発言不可)
   - `deny` 見えない(ボイスは接続も不可)
@@ -123,7 +124,7 @@ worker.js                 振り分けだけ(コマンド名・custom_id の先�
 lib/                      共通部品(Discord API・署名検証・コマンドの共通設定・案内ページ、送信済みパネルの書き換え posted.js、特殊なチャンネルの権限 special.js)
 features/
   index.js                機能の一覧(新しい機能はここに1行足す)
-  bump/                   /bump(入口 index.js、コマンド定義 command.js、検知・通知 notify.js、KV store.js、掲示板 boards.js)
+  bump/                   /bump(入口 index.js、コマンド定義 command.js、編集パネル panel.js、検知・通知 notify.js、KV・D1 store.js、掲示板 boards.js)
   secure/                 /secure(入口 index.js、コマンド定義 command.js、共通設定・セキュリティログ store.js、botの権限チェック check.js)
   ticket/                 チケット(動作 index.js、設定 config.js、/secure ticket の編集パネル panel.js、対応ロールの付け替え staff.js)
   verify/                 認証(動作・参加時のロール index.js、設定 config.js、/secure verify の編集パネル panel.js)
@@ -156,5 +157,5 @@ scripts/register-commands.mjs   各機能の command を集めて登録
    - D1 は、新しく作るなら `wrangler d1 execute ffbot --remote --file=schema.sql`。作成済みなら `migrations/` の未適用のものを番号順に流す(例 `--file=migrations/006-honeypot.sql`)
 2. Discord Developer Portal の Interactions Endpoint URL に `https://<worker>/interactions` を登録
 3. `DISCORD_TOKEN=... DISCORD_APP_ID=... npm run register` でコマンドを登録(コマンドを変えたときだけ)
-4. Worker のトップページ(`/`)にある招待リンクでサーバーに追加して、`/bump setup` を実行
+4. Worker のトップページ(`/`)にある招待リンクでサーバーに追加して、`/bump panel` で通知チャンネルを選ぶ
    (招待リンクは全機能に必要な権限を要求する。前の招待リンクで追加したサーバーは、同じリンクで招待し直すと権限が追加される)

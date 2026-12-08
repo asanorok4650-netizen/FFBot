@@ -13,7 +13,7 @@
 // テンプレートの適用先は、選択中の対象(ロールなら上書き type 0、メンバーなら type 1)に設定する。
 // カテゴリを選ぶと、Discordのアプリでカテゴリを編集したときと同じく、カテゴリと「同期中」のチャンネルにも反映する
 //
-// 対象と表示中の画面は custom_id に入れる。適用先・テンプレートの選択だけは /channelrole のダッシュボードと同じ表(cr_sessions)にメッセージIDで保存する
+// 対象と表示中の画面は custom_id に入れる。適用先・テンプレートの選択だけは /channelrole のパネルと同じ表(cr_sessions)にメッセージIDで保存する
 import { dc, editOriginal } from "../../lib/discord.js";
 import { json, reply } from "../../lib/interactions.js";
 import { allowed, applyMode, LABEL, MEANING, MODE_OPTIONS } from "../channelrole/core.js";

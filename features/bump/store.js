@@ -1,5 +1,5 @@
 // 保存先
-//   KV  "cfg"        = { [guildId]: { channelId, roleId, boards? } }   ← /bump setup などで書き換わる設定(書き込みが少ないのでKVのまま)
+//   KV  "cfg"        = { [guildId]: { channelId, roleId, boards? } }   ← /bump panel で書き換わる設定(書き込みが少ないのでKVのまま)
 //   D1  bump_state   = サーバー×ボードごとの1行 { phase, last_seen, bumped_at, claimed_at }   ← bump検知・通知の状態(schema.sql)
 // 状態をD1に置くのは、Gateway・cron・backfillが同時に動いても「最初の1回」を原子的に決めるため。
 // KVは読み書きが原子的でなく結果整合なので、1回のbumpに感謝メッセージが2回送られることがあった。
@@ -75,8 +75,12 @@ export async function scheduleCooldown(env, gid, board, t) {
   return r.meta.changes > 0;
 }
 
-// サーバーの状態を全部消す(/bump disable、設定が消えたサーバーの掃除)
+// サーバーの状態を全部消す(/bump panel の停止、設定が消えたサーバーの掃除)
 export const deleteGuild = (env, gid) => env.DB.prepare("DELETE FROM bump_state WHERE guild_id = ?").bind(gid).run();
+
+// 指定した掲示板の状態を消す(/bump panel で対象から外したとき)
+export const deleteBoards = (env, gid, keys) =>
+  env.DB.batch(keys.map((k) => env.DB.prepare("DELETE FROM bump_state WHERE guild_id = ? AND board = ?").bind(gid, k)));
 
 // そのサーバーで有効なボード(boards 未指定なら全部)
 export const boardsOf = (c) => {
