@@ -50,14 +50,24 @@ export async function handleGatewayEvent(event, env) {
   const locked = await acquireLock(env, lockKey);
   if (!locked) console.warn(`rr: ${lockKey} の順番待ちがタイムアウトしたので、そのまま処理します`);
   try {
+    // 付けたとき: 付与+削除(+排他)。外したとき: その割り当てで付与したロールだけ外す(「外すロール」は戻さない)
+    const plan = event.type === "REACTION_ADD" ? planAdd(b, await groupsOf(env, gid)) : { add: [], remove: b.add };
+    const ops = plan.add.length + plan.remove.length;
+    if (!ops) return;
+
+    // 変えるロールが1つだけなら、メンバーを取得せずにそのまま送る(付与・削除は、すでにその状態でも害がないので、取得の1回を省ける)。
+    // 2つ以上なら、持っているロールを取得して、要るものだけ送る(排他グループで、関係ないロールの削除を何回も送らないため)
+    // botのリアクションは、Gateway が転送前に除いている(付けたとき)
+    if (ops === 1) {
+      const [rid] = plan.add.length ? plan.add : plan.remove;
+      await setRole(env, gid, uid, rid, plan.add.length ? "PUT" : "DELETE");
+      return;
+    }
     const res = await dc(env, `/guilds/${gid}/members/${uid}`);
     if (!res.ok) return console.error(`rr: メンバー取得に失敗 ${res.status} (guild ${gid} user ${uid})`);
     const member = await res.json();
     if (member.user?.bot) return;
     const has = new Set(member.roles);
-
-    // 付けたとき: 付与+削除(+排他)。外したとき: その割り当てで付与したロールだけ外す(「外すロール」は戻さない)
-    const plan = event.type === "REACTION_ADD" ? planAdd(b, await groupsOf(env, gid)) : { add: [], remove: b.add };
 
     await Promise.all([
       ...plan.remove.filter((r) => has.has(r)).map((r) => setRole(env, gid, uid, r, "DELETE")),

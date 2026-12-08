@@ -32,11 +32,14 @@ export const ensureRow = (env, gid, board, lastSeen) =>
     .bind(gid, board, lastSeen)
     .run();
 
-// 「監視中 → 待機」を原子的に行う。行を更新できた(=そのbumpを最初に処理した)ときだけ true。
-// 同じbumpをGateway(CREATE/UPDATE)とcronが同時に処理しても、true になるのは1回だけ
+// 「監視中 → 待機」を原子的に行う。行を書き換えた(=そのbumpを最初に処理した)ときだけ true。
+// 同じbumpをGateway(CREATE/UPDATE)とcronが同時に処理しても、true になるのは1回だけ。
+// 行がなければ待機の行を作る(Gatewayが先に見つけた、設定直後のbump)。1回のクエリで済むよう UPSERT にしている
 export async function claimBump(env, gid, board, t) {
   const r = await env.DB.prepare(
-    "UPDATE bump_state SET phase = 'cooldown', bumped_at = ?1, last_seen = ?1 WHERE guild_id = ?2 AND board = ?3 AND phase = 'watching' AND last_seen < ?1"
+    `INSERT INTO bump_state (guild_id, board, phase, last_seen, bumped_at) VALUES (?2, ?3, 'cooldown', ?1, ?1)
+     ON CONFLICT (guild_id, board) DO UPDATE SET phase = 'cooldown', bumped_at = excluded.bumped_at, last_seen = excluded.last_seen
+     WHERE bump_state.phase = 'watching' AND bump_state.last_seen < excluded.last_seen`
   )
     .bind(t, gid, board)
     .run();
