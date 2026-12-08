@@ -8,7 +8,9 @@ import { json, reply } from "../../lib/interactions.js";
 import { str, modalValues } from "../../lib/ui.js";
 import { USER_MENU, MESSAGE_MENU } from "./command.js";
 import { loadWc, pointsFor, clampPoints, MAX_POINTS } from "./config.js";
-import { canWarn, NO_PERM, targetProblem, issueWarning, revokeFromLog } from "./core.js";
+import { canWarn, noPerm, targetProblem, issueWarning, revokeFromLog } from "./core.js";
+import { appealPrefix, handleAppeal } from "./appeal.js";
+export { scheduled } from "./appeal.js";
 import { handlePanel } from "./panel.js";
 
 export { command, commands } from "./command.js";
@@ -21,6 +23,7 @@ const linkOf = (gid, ch, mid) => `https://discord.com/channels/${gid}/${ch}/${mi
 function deferWarn(i, ctx, env, p) {
   ctx.waitUntil(
     issueWarning(env, p)
+      .then((r) => r.text)
       .catch((e) => (console.error(e), `⚠️ 警告できませんでした(${e.message})。D1のマイグレーション 007-warn.sql が未適用の可能性があります。`))
       .then((text) => editOriginal(i, text))
   );
@@ -68,8 +71,9 @@ async function warnModal(env, gid, user, rest) {
 
 export async function handleCommand(i, env, ctx) {
   if (!i.guild_id) return reply("サーバーの中で使ってください。");
-  if (!canWarn(i)) return reply(NO_PERM);
   const gid = i.guild_id;
+  const cfg = await loadWc(env, gid);
+  if (!canWarn(i, cfg)) return reply(noPerm(cfg));
   const resolved = i.data.resolved ?? {};
 
   // 右クリック → メンバー
@@ -101,7 +105,6 @@ export async function handleCommand(i, env, ctx) {
   if (problem) return reply(problem);
   const reason = str(o.reason?.value);
   if (!reason) return reply("理由を入力してください。");
-  const cfg = await loadWc(env, gid);
   return deferWarn(i, ctx, env, {
     gid,
     channelId: i.channel_id,
@@ -125,11 +128,14 @@ export async function handleAutocomplete(i, env) {
 }
 
 export async function handleComponent(i, env, ctx) {
-  if (!i.guild_id) return reply("サーバーの中で使ってください。");
   const id = i.data.custom_id;
+  // 異議申し立て(DMのボタンからも届くので、サーバーの外でも受ける)
+  if (appealPrefix.some((x) => id.startsWith(x))) return handleAppeal(i, env, ctx);
+  if (!i.guild_id) return reply("サーバーの中で使ってください。");
 
   if (id.startsWith("warn_p:")) return handlePanel(i, env, ctx);
-  if (!canWarn(i)) return reply(NO_PERM);
+  const cfg = await loadWc(env, i.guild_id);
+  if (!canWarn(i, cfg)) return reply(noPerm(cfg));
 
   // ログの「↩️ 取り消す」
   if (id.startsWith("warn_undo:")) {
@@ -140,7 +146,6 @@ export async function handleComponent(i, env, ctx) {
   // 右クリックのモーダル: warn_m:<対象>:<サーバーにいる 1/0>[:<チャンネル>:<メッセージ>]
   if (i.type === 5 && id.startsWith("warn_m:")) {
     const [, uid, inGuild, ch, mid] = id.split(":");
-    const cfg = await loadWc(env, i.guild_id);
     const m = modalValues(i);
     const t = cfg.templates[Number(m.tpl?.[0])];
     const text = str(m.reason);

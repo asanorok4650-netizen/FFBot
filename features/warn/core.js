@@ -10,9 +10,18 @@ const ADMIN = 1n << 3n;
 const MODERATE = 1n << 40n; // メンバーをタイムアウト(モデレーター向けの権限として使う)
 const GREY = 0x99aab5;
 
-// 警告できる人: 管理者か「メンバーをタイムアウト」を持つ人
-export const canWarn = (i) => (BigInt(i.member?.permissions ?? 0) & (ADMIN | MODERATE)) !== 0n;
-export const NO_PERM = "警告するには「メンバーをタイムアウト」か「管理者」の権限が必要です。";
+// 警告できる人: 管理者と、警告できるロール(設定の warnRoles)を持つ人。ロールを指定していなければ「メンバーをタイムアウト」を持つ人
+// (コマンドの表示は「メンバーをタイムアウト」を持つ人。ロールの人にも表示するには、サーバー設定 → 連携サービス でロールを許可する)
+export function canWarn(i, cfg) {
+  const p = BigInt(i.member?.permissions ?? 0);
+  if ((p & ADMIN) !== 0n) return true;
+  if (cfg.warnRoles?.length) return (i.member?.roles ?? []).some((r) => cfg.warnRoles.includes(r));
+  return (p & MODERATE) !== 0n;
+}
+export const noPerm = (cfg) =>
+  cfg.warnRoles?.length
+    ? `警告できるのは、${cfg.warnRoles.map((r) => `<@&${r}>`).join(" ")} を持つ人と管理者だけです。`
+    : "警告するには「メンバーをタイムアウト」か「管理者」の権限が必要です。";
 
 // 警告できない相手なら理由の文、できるなら ""。member は Discord が渡すメンバー情報(サーバーにいないときは null)
 export function targetProblem(i, user, member) {
@@ -48,13 +57,18 @@ async function sendDm(env, uid, body) {
 }
 
 // 記録(ログ)の送信先: 警告の設定のログ → なければセキュリティログ
-const logChannelOf = async (env, gid, cfg) => cfg.logChannelId || (await loadSecure(env, gid)).logChannelId;
+export const logChannelOf = async (env, gid, cfg) => cfg.logChannelId || (await loadSecure(env, gid)).logChannelId;
 
 // ログのメッセージに付ける「取り消す」ボタン
 const undoRow = (id) => [{ type: 1, components: [{ type: 2, style: 2, custom_id: `warn_undo:${id}`, label: "取り消す", emoji: { name: "↩️" } }] }];
 
-// 警告する。結果の文(警告した人にだけ見せる)を返す
-// p: { gid, channelId(警告文を出すチャンネル), moderator: { id, username }, user: { id }, inGuild, reason, points, link? }
+// 警告文に付ける「異議を申し立てる」ボタン(異議申し立てがオンのとき。DMでも押せるよう、サーバーIDも入れる。appeal.js)
+const appealRow = (cfg, gid, id) =>
+  cfg.appeal && cfg.appealRoleId ? [{ type: 1, components: [{ type: 2, style: 2, custom_id: `warn_ap:${gid}:${id}`, label: "異議を申し立てる", emoji: { name: "🙋" } }] }] : [];
+
+// 警告する。{ id, level, step(自動処分 or null), failed(処分の失敗ステータス or null), actionText, text(警告した人に見せる結果の文) } を返す
+// p: { gid, channelId(警告文を出すチャンネル。null なら出さない), moderator: { id, username }, user: { id }, inGuild, reason, points, link?,
+//      source?(自動の警告の出どころ。例「ハニーポット」), guildName?(分かっていればサーバー情報の取得を省く) }
 export async function issueWarning(env, p) {
   const cfg = await loadWc(env, p.gid);
   const now = Date.now();
@@ -75,14 +89,18 @@ export async function issueWarning(env, p) {
   // 本人へのDM(処分の前に)。サーバー名を入れるため、サーバー情報を1回取る
   let dm = null;
   if (cfg.dm) {
-    const gr = await dc(env, `/guilds/${p.gid}`);
-    const guildName = gr.ok ? (await gr.json()).name : "";
-    dm = await sendDm(env, p.user.id, { ...warningMessage(cfg, { ...w, guildName }), content: undefined, allowed_mentions: { parse: [] } }).catch(() => false);
+    let guildName = p.guildName;
+    if (guildName == null) {
+      const gr = await dc(env, `/guilds/${p.gid}`);
+      guildName = gr.ok ? (await gr.json()).name : "";
+    }
+    dm = await sendDm(env, p.user.id, { ...warningMessage(cfg, { ...w, guildName }), content: undefined, allowed_mentions: { parse: [] }, components: appealRow(cfg, p.gid, id) }).catch(() => false);
   }
 
   // チャンネルに警告文
+  const doPost = Boolean(cfg.post && p.channelId);
   let posted = null;
-  if (cfg.post && p.channelId) posted = (await send(env, p.channelId, warningMessage(cfg, w)).catch(() => null))?.ok ?? false;
+  if (doPost) posted = (await send(env, p.channelId, { ...warningMessage(cfg, w), components: appealRow(cfg, p.gid, id) }).catch(() => null))?.ok ?? false;
 
   // 自動処分
   let failed = null;
@@ -96,14 +114,14 @@ export async function issueWarning(env, p) {
     const fields = [
       { name: "対象", value: `<@${p.user.id}>(${p.user.id})`, inline: true },
       { name: "警告レベル", value: `Lv.${level}(+${p.points}点)`, inline: true },
-      { name: "警告した人", value: `<@${p.moderator.id}>`, inline: true },
+      { name: "警告した人", value: p.source ? `🤖 自動(${p.source})` : `<@${p.moderator.id}>`, inline: true },
       { name: "理由", value: p.reason.slice(0, 1000) },
     ];
     if (step) fields.push({ name: "自動処分", value: actionText });
     if (p.link) fields.push({ name: "対象のメッセージ", value: p.link });
     fields.push({
       name: "通知",
-      value: [cfg.post ? `チャンネル ${posted ? "✅" : "⚠️ 送れませんでした"}` : "", cfg.dm ? `DM ${dm ? "✅" : "⚠️ 送れませんでした(DMを受け付けていない可能性)"}` : ""].filter(Boolean).join(" / ") || "なし",
+      value: [doPost ? `チャンネル ${posted ? "✅" : "⚠️ 送れませんでした"}` : "", cfg.dm ? `DM ${dm ? "✅" : "⚠️ 送れませんでした(DMを受け付けていない可能性)"}` : ""].filter(Boolean).join(" / ") || "なし",
     });
     const r = await send(env, logId, {
       embeds: [{ title: `⚠️ 警告 #${id}`, color: failed ? 0xed4245 : 0xf0b232, fields, timestamp: new Date(now).toISOString() }],
@@ -113,16 +131,17 @@ export async function issueWarning(env, p) {
     logged = r?.ok ?? false;
   }
 
-  return [
+  const text = [
     `✅ <@${p.user.id}> に警告しました(#${id})。警告レベル **Lv.${level}**(+${p.points}点)`,
     p.inGuild ? "" : "ℹ️ この人はサーバーにいません(記録だけ残しました)。",
     step ? `自動処分: ${actionText}` : next ? `次の処分: Lv.${next.at} で ${next.label}` : "",
-    cfg.post ? (posted ? "" : `⚠️ このチャンネルに警告文を出せませんでした。botの「メッセージを送信」「埋め込みリンク」権限を確認してください。`) : "",
+    doPost ? (posted ? "" : `⚠️ このチャンネルに警告文を出せませんでした。botの「メッセージを送信」「埋め込みリンク」権限を確認してください。`) : "",
     cfg.dm && !dm ? "⚠️ 本人にDMを送れませんでした(DMを受け付けていない可能性があります)。" : "",
     logId ? (logged ? "" : "⚠️ ログを送れませんでした。ログのチャンネルの権限を確認してください。") : "ℹ️ ログの送信先が未設定です(/secure panel の警告で設定できます)。",
   ]
     .filter(Boolean)
     .join("\n");
+  return { id, level, step, failed, actionText, text };
 }
 
 // 取り消して、ログに記録する(パネルから)。取り消した件数を返す。自動処分(タイムアウトなど)は元に戻さない

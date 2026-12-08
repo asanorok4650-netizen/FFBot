@@ -20,7 +20,15 @@ export const ACTIONS = [
 ];
 export const actionOf = (v) => ACTIONS.find((a) => a.value === v) ?? null;
 
+export const MAX_WARN_ROLES = 10;
+
+// 申し立て中ロールが拒否する権限(タイムアウトと同じく、読めるが発言できない): 送信・リアクション・スレッドの作成・スレッドでの送信・ボイスの接続
+export const APPEAL_DENY = (1n << 11n) | (1n << 6n) | (1n << 35n) | (1n << 36n) | (1n << 38n) | (1n << 20n);
+
 export const DEFAULTS = {
+  warnRoles: [], // 警告できるロール(空なら「メンバーをタイムアウト」を持つ人。管理者はいつでも可)
+  appeal: false, // 警告文に「異議を申し立てる」ボタンを付ける(appeal.js)
+  appealRoleId: null, // 申し立て中ロール(タイムアウトを解除する代わりに付けて、発言を止める)
   logChannelId: null, // 警告の記録の送信先(未設定なら /secure panel のセキュリティログ)
   post: true, // 警告文を、警告したチャンネルに投稿する(対象の人をメンション)
   dm: true, // 警告文を、本人にDMでも送る
