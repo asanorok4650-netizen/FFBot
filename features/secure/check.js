@@ -9,6 +9,7 @@ import { loadVc } from "../verify/config.js";
 import { loadLc, bitsOf } from "../lockdown/config.js";
 import { loadHc, actionOf } from "../honeypot/config.js";
 import { loadBg } from "../botgroup/config.js";
+import { loadWc, actionOf as warnActionOf } from "../warn/config.js";
 
 const b = (n) => 1n << BigInt(n);
 const NAMES = [
@@ -37,7 +38,7 @@ const missing = (have, need) => NAMES.filter(([bit]) => (need & bit) === bit && 
 
 // 各モジュールで必要なもの: guild(サーバー全体の権限)・channels([チャンネルID, 権限])・roles(botより下にあるべきロール)
 async function requirements(env, gid, once) {
-  const [sec, tc, vc, lc, hc, bg] = await Promise.all([loadSecure, loadTc, loadVc, loadLc, loadHc, loadBg].map((load) => once(load, env, gid)));
+  const [sec, tc, vc, lc, hc, bg, wc] = await Promise.all([loadSecure, loadTc, loadVc, loadLc, loadHc, loadBg, loadWc].map((load) => once(load, env, gid)));
   return [
     ...(sec.logChannelId ? [{ emoji: "📝", name: "セキュリティログ", guild: 0n, channels: [[sec.logChannelId, POST]] }] : []),
     {
@@ -62,6 +63,13 @@ async function requirements(env, gid, once) {
     },
     { emoji: "🔍", name: "権限スキャン(権限を外す)", guild: MANAGE_ROLES },
     ...(bg.roleId ? [{ emoji: "🤖", name: "Botグループ", guild: MANAGE_ROLES, roles: [bg.roleId] }] : []),
+    {
+      emoji: "⚠️",
+      name: "警告",
+      // 自動処分に設定した処分の権限。警告文はコマンドを使ったチャンネルに出すので、チャンネルごとには調べない
+      guild: wc.steps.reduce((p, s) => p | (ACTION_BIT[warnActionOf(s.action)?.kind] ?? 0n), wc.post ? POST : 0n),
+      channels: wc.logChannelId ? [[wc.logChannelId, POST]] : [],
+    },
   ];
 }
 

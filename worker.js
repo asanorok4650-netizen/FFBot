@@ -3,7 +3,7 @@ import { features } from "./features/index.js";
 import { verifySignature, json, reply } from "./lib/interactions.js";
 import { renderLanding } from "./lib/page.js";
 
-const byCommand = (name) => features.find((f) => f.command?.name === name);
+const byCommand = (name) => features.find((f) => f.command?.name === name || f.commands?.some((c) => c.name === name));
 const byCustomId = (id) => features.find((f) => f.prefix && id.startsWith(f.prefix));
 
 // Gateway(Render)からのリクエストか(共有シークレットで認証する)
@@ -72,6 +72,12 @@ export default {
       }
       const i = JSON.parse(body);
       if (i.type === 1) return json({ type: 1 }); // PING
+      // 4 = オプションの入力候補(オートコンプリート)。失敗しても空の候補を返す(入力はそのまま続けられる)
+      if (i.type === 4) {
+        const f = byCommand(i.data.name);
+        const choices = await Promise.resolve(f?.handleAutocomplete?.(i, env)).catch((e) => (console.error(e), []));
+        return json({ type: 8, data: { choices: choices ?? [] } });
+      }
       // 2 = スラッシュコマンド / 3 = ボタン・メニュー / 5 = モーダル送信
       if (i.type === 2 || i.type === 3 || i.type === 5) {
         try {

@@ -2,6 +2,8 @@
 // command のない機能が gatewayTargets を持つときは、key(一覧の名前)も export する(verify、honeypot、botgroup)
 // 各機能は次を export する:
 //   command             (任意) スラッシュコマンドの定義(登録用)。ボタンだけを扱う機能(ticket)にはない
+//   commands            (任意) 追加のコマンドの定義の配列(右クリックのアプリメニューなど。warn)。handleCommand に届く
+//   handleAutocomplete  (任意) オプションの入力候補 (i, env) → 候補の配列 [{ name, value }](warn の理由)
 //   handleCommand       (command があれば) スラッシュコマンドの処理 (i, env, ctx)
 //   prefix              (任意) ボタン・モーダルの custom_id の先頭
 //   handleComponent     (任意) ボタン・モーダルの処理 (i, env, ctx)
@@ -21,6 +23,7 @@ import * as verify from "./verify/index.js";
 import * as lockdown from "./lockdown/index.js";
 import * as honeypot from "./honeypot/index.js";
 import * as botgroup from "./botgroup/index.js";
+import * as warn from "./warn/index.js";
 
 // 並び順は、毎分のcronで budget(Discord APIの残り回数)を使う順番でもある。緊急の lockdown を先にする
-export const features = [lockdown, bump, secure, ticket, verify, honeypot, permscan, botgroup, gateway, rr, channelrole, permsim];
+export const features = [lockdown, bump, secure, ticket, verify, honeypot, permscan, botgroup, warn, gateway, rr, channelrole, permsim];
