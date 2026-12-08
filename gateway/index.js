@@ -78,8 +78,8 @@ async function requestCatchup(reason) {
 
 // ---- 転送先の一覧(設定済みのサーバー・通知チャンネル・対象のbot、リアクションロールのメッセージ) ----
 // Workerの /internal/targets から取る。まだ取れていない間(null)は絞らず全部転送する(取りこぼさないため)
-// 設定を変えた直後に一覧が古くて弾いてしまわないよう、弾く前に(60秒に1回まで)取り直して判定し直す
-// /rr の設定を変えたときは、Workerが /refresh を呼んで、すぐに取り直させる
+// 設定を変えたときは、Workerが /refresh を呼んで、すぐに取り直させる(/bump /rr /secure verify /secure honeypot)
+// bumpだけは、弾く前に(60秒に1回まで)取り直して判定し直す(bump botの成功メッセージは数が少ないので、取り直しても負担にならない)
 const REFRESH_MS = 5 * 60_000;
 const MISS_REFRESH_MS = 60_000;
 let targets = null; // { [guildId]: { channelId, botIds } }
@@ -171,10 +171,8 @@ client.on("raw", async (p) => {
   const d = p.d;
   if (!d?.guild_id || !d.user_id || d.user_id === client.user?.id || d.member?.user?.bot) return;
 
-  if (rrMessages && !rrMessages.has(d.message_id)) {
-    if (Date.now() - lastRefresh > MISS_REFRESH_MS) await refreshTargets();
-    if (rrMessages && !rrMessages.has(d.message_id)) return;
-  }
+  // リアクションは数が多いので、一覧にないときに取り直しはしない(/rr の設定を変えると Worker が /refresh で取り直させる)
+  if (rrMessages && !rrMessages.has(d.message_id)) return;
 
   await send({
     type,
@@ -203,10 +201,8 @@ client.on("raw", async (p) => {
   if (p.t !== "GUILD_MEMBER_ADD") return;
   const d = p.d;
   if (!d?.guild_id || !d.user?.id || d.user.bot) return;
-  if (verifyGuilds && !verifyGuilds.has(d.guild_id)) {
-    if (Date.now() - lastRefresh > MISS_REFRESH_MS) await refreshTargets();
-    if (verifyGuilds && !verifyGuilds.has(d.guild_id)) return;
-  }
+  // 参加は大きなサーバーでは多いので、一覧にないときに取り直しはしない(設定を変えると Worker が /refresh で取り直させる)
+  if (verifyGuilds && !verifyGuilds.has(d.guild_id)) return;
   await send({ type: "MEMBER_ADD", guild_id: d.guild_id, user_id: d.user.id, bot: Boolean(d.user.bot) });
 });
 
@@ -322,7 +318,7 @@ http
       res.end(JSON.stringify(body));
       return;
     }
-    // /rr の設定を変えたWorkerからの合図: 転送先の一覧をすぐに取り直す(シークレット認証)
+    // 設定を変えたWorkerからの合図: 転送先の一覧をすぐに取り直す(シークレット認証)
     if (u.pathname === "/refresh" && req.method === "POST") {
       if (req.headers.authorization !== `Bearer ${GATEWAY_SECRET}`) {
         res.writeHead(401).end();

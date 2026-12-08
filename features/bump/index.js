@@ -3,6 +3,7 @@
 import { BOARDS } from "./boards.js";
 import { fmt } from "../../lib/page.js";
 import { dc, editOriginal } from "../../lib/discord.js";
+import { pokeGateway } from "../../lib/gateway.js";
 import { json, reply, canManage } from "../../lib/interactions.js";
 import { loadCfg, saveCfg, loadGuildState, deleteGuild, boardsOf } from "./store.js";
 import { backfill, runCron } from "./notify.js";
@@ -33,11 +34,11 @@ export async function handleCommand(i, env, ctx) {
   const gid = i.guild_id;
   switch (subOf(i)?.name) {
     case "setup":
-      return setup(i, env, gid);
+      return setup(i, env, ctx, gid);
     case "status":
       return status(env, gid);
     case "disable":
-      return disable(env, gid);
+      return disable(env, ctx, gid);
     case "backfill":
       return startBackfill(i, env, ctx, gid);
     default:
@@ -45,7 +46,7 @@ export async function handleCommand(i, env, ctx) {
   }
 }
 
-async function setup(i, env, gid) {
+async function setup(i, env, ctx, gid) {
   const channelId = opt(i, "channel");
   const roleId = opt(i, "role") ?? null;
 
@@ -55,6 +56,7 @@ async function setup(i, env, gid) {
   const cfg = await loadCfg(env);
   cfg[gid] = { channelId, roleId, boards: cfg[gid]?.boards };
   await saveCfg(env, cfg);
+  ctx.waitUntil(pokeGateway(env)); // 通知チャンネルの変更をすぐGatewayに伝える(3秒以内に返すため、待たない)
 
   const lines = [
     "設定しました。",
@@ -91,12 +93,13 @@ async function status(env, gid) {
   );
 }
 
-async function disable(env, gid) {
+async function disable(env, ctx, gid) {
   const cfg = await loadCfg(env);
   if (!cfg[gid]) return reply("すでに停止しています。");
   delete cfg[gid];
   await saveCfg(env, cfg);
   await deleteGuild(env, gid);
+  ctx.waitUntil(pokeGateway(env));
   return reply("bump通知を停止して、設定を削除しました。再開するときは /bump setup を使ってください。");
 }
 

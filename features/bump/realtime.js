@@ -2,7 +2,7 @@
 // 判定ルールは cron(notify.js の tick)と同じ。cronは取りこぼしのバックアップとして残している
 // 「最初に処理したのはどちらか」は store.js の claimBump(D1)が原子的に決めるので、CREATE/UPDATEの同時到着やcronとの競合でも感謝は1回だけ
 import { send, textOf } from "../../lib/discord.js";
-import { loadCfg, ensureRow, claimBump, boardsOf } from "./store.js";
+import { loadCfg, claimBump, boardsOf } from "./store.js";
 import { thanksBody, runCron } from "./notify.js";
 
 // スノーフレークIDから作成時刻(ms)を計算する(timestampが無いときの保険)
@@ -25,9 +25,8 @@ export async function handleGatewayEvent(event, env) {
 
   const t = Date.parse(event.timestamp) || snowflakeMs(event.message_id);
 
-  // 行がなければ作ってから(lastSeen=0: いま起きたbumpなので拾ってよい)、監視中→待機を取りにいく。
+  // 監視中→待機を取りにいく(行がなければ待機の行を作る。いま起きたbumpなので拾ってよい)。
   // 同じbumpの編集イベントや、すでにcronが処理したbumpは取れずに終わる
-  await ensureRow(env, gid, b.key, 0);
   if (!(await claimBump(env, gid, b.key, t))) return;
 
   // 感謝メッセージは失敗しても、待機(2時間後の通知)のほうが大事なのでこのまま進む
