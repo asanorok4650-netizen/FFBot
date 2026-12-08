@@ -149,7 +149,7 @@ features/
   rr/                     /rr(入口 index.js、コマンド定義 command.js、リアクション処理 realtime.js、D1 store.js、絵文字 emoji.js)
   channelrole/            /channelrole(入口 index.js、コマンド定義 command.js、権限の上書き core.js、D1 store.js)
   gateway/                /gateway(接続確認)と、Gatewayからのイベントの受け口
-gateway/                  Render で常駐する Discord Gateway の中継(gateway/README.md)
+gateway/                  Render で常駐する Discord Gateway の中継(gateway/README.md。デプロイは毎日 午前3時に GitHub Actions から)
 scripts/register-commands.mjs   各機能の command を集めて登録
 ```
 
