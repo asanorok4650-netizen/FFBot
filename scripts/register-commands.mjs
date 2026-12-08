@@ -11,7 +11,8 @@ if (!DISCORD_TOKEN || !DISCORD_APP_ID) {
   process.exit(1);
 }
 
-const commands = features.filter((f) => f.command).map((f) => f.command);
+// command のほか、右クリックのアプリメニューなどの追加分(commands)も登録する
+const commands = features.flatMap((f) => [f.command, ...(f.commands ?? [])].filter(Boolean));
 
 const r = await fetch(`https://discord.com/api/v10/applications/${DISCORD_APP_ID}/commands`, {
   method: "PUT",

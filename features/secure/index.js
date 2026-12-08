@@ -15,6 +15,7 @@ import { lockdownPanel, lockdownSummary } from "../lockdown/panel.js";
 import { honeypotPanel, honeypotSummary, setupHoneypot } from "../honeypot/panel.js";
 import { permscanPanel, permscanSummary } from "../permscan/panel.js";
 import { botgroupPanel, botgroupSummary, setupBotgroup } from "../botgroup/panel.js";
+import { warnPanel, warnSummary } from "../warn/panel.js";
 
 export { command } from "./command.js";
 export const prefix = "sc:";
@@ -77,6 +78,15 @@ const MODULES = [
     summary: botgroupSummary,
     open: (env, gid, note) => botgroupPanel(env, gid, note),
     setup: setupBotgroup,
+  },
+  {
+    key: "warn",
+    name: "警告",
+    emoji: "⚠️",
+    description: "/warn・右クリックで警告。重さの合計(警告レベル)に応じて自動で処分",
+    summary: warnSummary,
+    open: (env, gid, note) => warnPanel(env, gid, note),
+    // 導入作業はいらない(setup なし)。/warn はすぐ使える
   },
 ];
 // 準備中のモジュール(一覧に表示だけする)。例: { emoji: "🧪", name: "名前", text: "説明" }

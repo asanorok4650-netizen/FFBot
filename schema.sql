@@ -1,6 +1,6 @@
 -- bump状態のテーブル(D1: ffbot)。サーバー×ボードごとに1行
 -- 新規作成: wrangler d1 execute ffbot --remote --file=schema.sql
--- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql、004-rr-dashboard.sql、005-lockdown.sql、006-honeypot.sql)
+-- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql、004-rr-dashboard.sql、005-lockdown.sql、006-honeypot.sql、007-warn.sql)
 -- phase: watching(bump待ち) / cooldown(通知待ち) / notifying(通知を送信中。claimed_at から2分たつと別の呼び出しが取り直せる)
 -- last_seen: この時刻より後のbumpだけを拾う基準(ms) / bumped_at: 直近のbump時刻(ms) / claimed_at: 通知の送信権を取った時刻(ms)
 CREATE TABLE IF NOT EXISTS bump_state (
@@ -109,3 +109,20 @@ CREATE TABLE IF NOT EXISTS honeypot_posts (
   caught     INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_honeypot_posts_guild ON honeypot_posts (guild_id);
+
+-- /warn(警告。設定は /secure panel の警告)
+-- warnings: 1件の警告が1行。points は重さ(1〜5点)、link は右クリック(メッセージ)から警告したときの対象メッセージ
+--           警告レベル = 取り消されていない(revoked_at IS NULL)、有効期限内(created_at が設定の日数以内)の points の合計
+CREATE TABLE IF NOT EXISTS warnings (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  guild_id     TEXT    NOT NULL,
+  user_id      TEXT    NOT NULL,
+  moderator_id TEXT    NOT NULL,
+  reason       TEXT    NOT NULL,
+  points       INTEGER NOT NULL DEFAULT 1,
+  link         TEXT,
+  created_at   INTEGER NOT NULL,
+  revoked_at   INTEGER,
+  revoked_by   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_warnings_user ON warnings (guild_id, user_id, created_at);
