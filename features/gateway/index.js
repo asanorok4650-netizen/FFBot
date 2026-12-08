@@ -52,7 +52,7 @@ async function check(env) {
     const h = await r.json();
     lines.push(`Worker → Render: ${ok} ${ms}ms`);
     lines.push(`Discord Gateway: ${h.ready ? `接続中 ${ok}` : `未接続 ${ng}（RenderのログとDISCORD_TOKENを確認）`} / ping ${h.wsPing}ms / 稼働 ${uptime(h.uptimeSec)}`);
-    lines.push(`Server Members Intent: ${h.members ? `要求中 ${ok}` : "オフ（/secure verify の参加時の未認証ロールを使うときは、Developer PortalでServer Members Intentを有効にしてから、Renderの環境変数 ENABLE_GUILD_MEMBERS=1）"}`);
+    lines.push(`Server Members Intent: ${h.members ? `要求中 ${ok}` : "オフ（/secure panel の認証で参加時の未認証ロールを使うとき・Botグループで権限なしのbotも拾うときは、Developer PortalでServer Members Intentを有効にしてから、Renderの環境変数 ENABLE_GUILD_MEMBERS=1）"}`);
     if (!h.ready && h.issue) lines.push(`　原因の手がかり(${h.issue.at}): ${h.issue.msg}`);
     const w = h.worker;
     if (w?.ok) {

@@ -1,5 +1,5 @@
-// Botグループ(/secure botgroup): サーバーにいるbot全員に、共通のBotロール(権限なしの見た目用)を自動で付けて、まとめて管理しやすくする
-// 設定は /secure botgroup の編集パネル(panel.js)で行う。このモジュールにスラッシュコマンドはない
+// Botグループ(/secure panel のBotグループ): サーバーにいるbot全員に、共通のBotロール(権限なしの見た目用)を自動で付けて、まとめて管理しやすくする
+// 設定は /secure panel のBotグループの編集パネル(panel.js)で行う。このモジュールにスラッシュコマンドはない
 //   ・リアルタイム: Gateway(Render)が、botの参加(GUILD_MEMBER_ADD。Server Members Intent が必要)と、
 //     botの管理ロールの作成(GUILD_ROLE_CREATE。特権インテント不要)を BOT_JOIN として転送する
 //   ・取りこぼし: 毎分のcronで、サーバーごとに1時間に1回、botを探して付ける(core.js sync)
@@ -30,7 +30,7 @@ export async function handleGatewayEvent(event, env) {
   const gid = event.guild_id;
   const cfg = await loadBg(env, gid);
   if (!autoActive(cfg) || cfg.known.includes(event.bot_id)) return;
-  const r = await putRole(env, gid, event.bot_id, cfg.roleId, "/secure botgroup: botの参加");
+  const r = await putRole(env, gid, event.bot_id, cfg.roleId, "/secure panel(Botグループ): botの参加");
   if (r.ok) await saveBg(env, gid, { ...(await loadBg(env, gid)), known: [...new Set([...cfg.known, event.bot_id])] });
   await secureLog(env, gid, {
     title: r.ok ? "🤖 新しいbotにBotロールを付与" : "⚠️ 新しいbotにBotロールを付けられませんでした",
@@ -53,7 +53,7 @@ export async function scheduled(env, budget) {
     try {
       const cfg = await loadBg(env, gid);
       if (!autoActive(cfg)) continue;
-      const res = await sync(env, gid, cfg, { limit: budget.left - 3, reason: "/secure botgroup: 自動付与" });
+      const res = await sync(env, gid, cfg, { limit: budget.left - 3, reason: "/secure panel(Botグループ): 自動付与" });
       budget.left -= res.used;
       if (res.error) {
         console.warn(`botgroup: guild ${gid}: ${res.error}`);

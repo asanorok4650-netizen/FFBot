@@ -1,4 +1,4 @@
-// /secure ticket の編集パネル(管理者のみ)。カテゴリ・ログチャンネル・対応ロールはメニュー、数値は入力欄、文面はモーダルで編集する
+// チケットの編集パネル(管理者のみ)。カテゴリ・ログチャンネル・対応ロールはメニュー、数値は入力欄、文面はモーダルで編集する
 // /secure panel(features/secure)の一覧からも開く。「← 一覧に戻る」は sc:home(features/secure が処理する)
 //
 // パネルの部品(最大5行):
@@ -84,7 +84,7 @@ export async function ticketPanel(env, gid, note = "", { check = false } = {}) {
 export async function setupTicket(i, env) {
   const gid = i.guild_id;
   const cfg = await loadTc(env, gid);
-  const reason = { "X-Audit-Log-Reason": encodeURIComponent(`/secure ticket の導入 (${i.member.user.username})`) };
+  const reason = { "X-Audit-Log-Reason": encodeURIComponent(`/secure panel(チケット): 導入 (${i.member.user.username})`) };
   const made = [];
   const create = async (body) => {
     const r = await dc(env, `/guilds/${gid}/channels`, { method: "POST", headers: reason, body: JSON.stringify(body) });
@@ -168,7 +168,7 @@ export async function handlePanel(i, env, ctx) {
   };
   // パネルを置くチャンネルの権限を設定する。{ note, applied }
   const applyChannel = async (channelId, force = false) => {
-    const res = await applyRules(env, channelId, channelRules(gid, env.DISCORD_APP_ID), `/secure ticket: パネルのチャンネルの権限 (${who})`, {
+    const res = await applyRules(env, channelId, channelRules(gid, env.DISCORD_APP_ID), `/secure panel(チケット): パネルのチャンネルの権限 (${who})`, {
       force: force || cfg.permsChannels.includes(channelId),
     });
     return { note: rulesNote(res, channelId, RULES_TEXT), applied: res.ok && !res.skipped };

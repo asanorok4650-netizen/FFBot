@@ -47,7 +47,7 @@ export async function step(env, gid, limit) {
         return used;
       }
       const byId = new Map((await r.json()).map((c) => [c.id, c]));
-      const reason = `/secure lockdown ${locking ? "開始" : "解除"}`;
+      const reason = `/secure panel(ロックダウン): ${locking ? "開始" : "解除"}`;
       const updates = [];
       for (const row of rows) {
         const ch = byId.get(row.channel_id);

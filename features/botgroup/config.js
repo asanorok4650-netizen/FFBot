@@ -1,4 +1,4 @@
-// Botグループ(/secure botgroup)の設定(KV)
+// Botグループ(/secure panel のBotグループ)の設定(KV)
 // KV: botgroup:cfg:<guild> = 設定
 //     botgroup:guilds      = 自動付与がオンのサーバーIDの配列(Gatewayが転送前の絞り込みに、cronが同期の対象に使う。KV.list を使わずに済むよう1キーにまとめる)
 
