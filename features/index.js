@@ -1,5 +1,5 @@
 // 機能(カテゴリ)の一覧。新しい機能は features/<名前>/ を作って、ここに1行足すだけ。
-// command のない機能が gatewayTargets を持つときは、key(一覧の名前)も export する(verify)
+// command のない機能が gatewayTargets を持つときは、key(一覧の名前)も export する(verify、honeypot)
 // 各機能は次を export する:
 //   command             (任意) スラッシュコマンドの定義(登録用)。ボタンだけを扱う機能(ticket)にはない
 //   handleCommand       (command があれば) スラッシュコマンドの処理 (i, env, ctx)
