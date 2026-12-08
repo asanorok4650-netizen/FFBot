@@ -74,7 +74,13 @@
 ハニーポットには、botに「メッセージの管理」と、処分に応じた「メンバーをBAN」「メンバーをキック」「メンバーをタイムアウト」権限、相手より上にあるbotのロールが必要。
 
 以前の `/ticket` コマンドは `/secure ticket` に移行した。送信済みのチケット作成パネルのボタンと、保存済みの設定はそのまま使える。
-
+- `/secure botgroup` Botグループの編集パネルを開く
+  - サーバーにいるbot全員に、共通の **Botロール** を自動で付ける(メンバー一覧でbotが別枠にまとまり、管理しやすくなる)
+  - Botロールは見た目・まとまり用。全botに付くので **権限なし** をすすめる(権限があるときはパネルに警告と「🧹 権限をなしにする」ボタンが出る)。botの権限は、招待時に作られる各botの管理ロールで足りる
+  - 自動付与(オン / オフ): 新しく入ったbotに付ける。Gateway(Render)が動いていればすぐ、止まっていても1時間以内(cron)に付ける
+  - 「🔄 今すぐ付与」で、見つかったbot全員に付ける(手動で外したbotにも付け直す)。自動付与は、一度付けたbotには付け直さない
+  - botは、招待時に作られる管理ロールから探す。権限なしで招待されたbotも見つけるには、Developer Portal の **Server Members Intent** を有効にする(Gateway でリアルタイムに拾うなら `ENABLE_GUILD_MEMBERS=1` も)
+  - おまかせ導入では、権限なしのロール「Bot」(別枠表示・メンション不可)を作って、見つかったbotに付ける
 ### /rr カテゴリ(リアクションロール)
 
 - `/rr panel` 編集パネルを開く。設定はすべてパネルのメニュー・ボタン・入力欄で行う
@@ -129,6 +135,7 @@ features/
   ticket/                 チケット(動作 index.js、設定 config.js、/secure ticket の編集パネル panel.js、対応ロールの付け替え staff.js)
   verify/                 認証(動作・参加時のロール index.js、設定 config.js、/secure verify の編集パネル panel.js)
   permscan/               権限スキャン(高度な権限の一覧 config.js、/secure permscan のパネル panel.js)
+  botgroup/               Botグループ(参加時・cronの付与 index.js、botの検出・付与 core.js、設定 config.js、/secure botgroup の編集パネル panel.js)
   honeypot/               ハニーポット(処分 index.js、設定 config.js、警告文・カウンターの D1 store.js、/secure honeypot の編集パネル panel.js)
   lockdown/               ロックダウン(入口・cron index.js、処理 core.js、設定 config.js、D1 store.js、/secure lockdown のパネル panel.js)
   permsim/                /permsim(入口 index.js、コマンド定義 command.js、権限の計算 core.js)

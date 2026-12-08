@@ -14,5 +14,6 @@ export const command = {
     { type: 1, name: "lockdown", description: "ロックダウン(緊急時に送信などを一括で停止・復元)のパネルを開きます" },
     { type: 1, name: "honeypot", description: "ハニーポット(書き込んだ人を自動で処分するチャンネル)の編集パネルを開きます" },
     { type: 1, name: "permscan", description: "権限スキャン(高度な権限を持つロールの確認・権限を外す)のパネルを開きます" },
+    { type: 1, name: "botgroup", description: "Botグループ(bot全員に共通のBotロールを自動で付ける)の編集パネルを開きます" },
   ],
 };
