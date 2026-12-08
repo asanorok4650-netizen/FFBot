@@ -8,6 +8,7 @@
 import { dc, editOriginal } from "../../lib/discord.js";
 import { json, reply, isAdmin } from "../../lib/interactions.js";
 import { noteEmbed } from "../../lib/ui.js";
+import { direct } from "../../lib/memo.js";
 import { pokeGateway } from "../../lib/gateway.js";
 import { secureLog } from "../secure/store.js";
 import { loadBg, saveBg, autoActive, ROLE_BODY } from "./config.js";
@@ -19,8 +20,8 @@ const REALTIME_NOTE =
   "新しいbotへの付与は、Gateway(Render)が動いていればすぐ、止まっていても1時間以内に行います。権限なしで招待されたbotは、Gateway の `ENABLE_GUILD_MEMBERS=1`(Server Members Intent)がないと見つけられません。";
 
 // /secure panel の一覧に出す1行
-export async function botgroupSummary(env, gid) {
-  const cfg = await loadBg(env, gid);
+export async function botgroupSummary(env, gid, once = direct) {
+  const cfg = await once(loadBg, env, gid);
   if (!cfg.roleId) return { ready: false, text: "⬜ 未導入(Botロールが未設定)" };
   return { ready: true, text: `✅ 導入済み — <@&${cfg.roleId}> / 自動付与 ${cfg.auto ? "オン" : "オフ"} / 付与済み ${cfg.known.length}体` };
 }

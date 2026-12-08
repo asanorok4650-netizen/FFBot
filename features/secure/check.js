@@ -1,6 +1,7 @@
 // /secure panel の「🔑 botの権限」: 各モジュールに必要なbotの権限と、ロールの位置が足りているかを調べる
 // Discord APIは3回だけ(サーバー情報=ロール一覧+オーナー / botのメンバー情報 / チャンネル一覧)。チャンネルごとの上書きも計算する(permsim の計算を使う)
-import { dc } from "../../lib/discord.js";
+// once(lib/memo.js)を渡すと、一覧のほかの欄(権限スキャン・各モジュールの1行)と、取得・設定の読み込みを共有する
+import { direct, getJson } from "../../lib/memo.js";
 import { basePerms, channelPerms } from "../permsim/core.js";
 import { loadSecure } from "./store.js";
 import { loadTc } from "../ticket/config.js";
@@ -35,8 +36,8 @@ const ACTION_BIT = { ban: b(2), kick: b(1), timeout: b(40), delete: 0n };
 const missing = (have, need) => NAMES.filter(([bit]) => (need & bit) === bit && (have & bit) !== bit).map(([, n]) => `「${n}」`);
 
 // 各モジュールで必要なもの: guild(サーバー全体の権限)・channels([チャンネルID, 権限])・roles(botより下にあるべきロール)
-async function requirements(env, gid) {
-  const [sec, tc, vc, lc, hc, bg] = await Promise.all([loadSecure(env, gid), loadTc(env, gid), loadVc(env, gid), loadLc(env, gid), loadHc(env, gid), loadBg(env, gid)]);
+async function requirements(env, gid, once) {
+  const [sec, tc, vc, lc, hc, bg] = await Promise.all([loadSecure, loadTc, loadVc, loadLc, loadHc, loadBg].map((load) => once(load, env, gid)));
   return [
     ...(sec.logChannelId ? [{ emoji: "📝", name: "セキュリティログ", guild: 0n, channels: [[sec.logChannelId, POST]] }] : []),
     {
@@ -65,11 +66,12 @@ async function requirements(env, gid) {
 }
 
 // { ok, text }(text は一覧の欄に出す文)
-export async function permCheck(env, gid) {
+export async function permCheck(env, gid, once = direct) {
   const me = env.DISCORD_APP_ID;
-  const [gr, mr, cr] = await Promise.all([dc(env, `/guilds/${gid}`), dc(env, `/guilds/${gid}/members/${me}`), dc(env, `/guilds/${gid}/channels`)]);
-  if (!gr.ok || !mr.ok || !cr.ok) return { ok: false, text: `⚠️ 確認できませんでした(${[gr, mr, cr].find((r) => !r.ok).status})` };
-  const [guild, member, channels] = await Promise.all([gr.json(), mr.json(), cr.json()]);
+  const res = await Promise.all([`/guilds/${gid}`, `/guilds/${gid}/members/${me}`, `/guilds/${gid}/channels`].map((path) => once(getJson, env, path)));
+  const bad = res.find((r) => !r.ok);
+  if (bad) return { ok: false, text: `⚠️ 確認できませんでした(${bad.status})` };
+  const [guild, member, channels] = res.map((r) => r.data);
   const base = basePerms(guild.roles, gid, member.roles, guild.owner_id === me);
   const roles = new Map(guild.roles.map((r) => [r.id, r]));
   const top = Math.max(0, ...member.roles.map((id) => roles.get(id)?.position ?? 0));
@@ -77,7 +79,7 @@ export async function permCheck(env, gid) {
 
   const lines = [];
   let ok = true;
-  for (const m of await requirements(env, gid)) {
+  for (const m of await requirements(env, gid, once)) {
     const problems = [];
     const g = missing(base, m.guild);
     if (g.length) problems.push(`サーバー全体で ${g.join("")} がない`);

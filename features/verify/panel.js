@@ -9,6 +9,7 @@
 import { dc, editOriginal } from "../../lib/discord.js";
 import { json, reply, isAdmin } from "../../lib/interactions.js";
 import { label, textInput, modalValues, str, appearanceModal, appearanceOf, noteEmbed } from "../../lib/ui.js";
+import { direct } from "../../lib/memo.js";
 import { roleProblems } from "../../lib/roles.js";
 import { pokeGateway } from "../../lib/gateway.js";
 import { putPanel, refreshPanels } from "../../lib/posted.js";
@@ -31,8 +32,8 @@ async function applyChannel(env, gid, cfg, channelId, who, force = false) {
 }
 
 // /secure panel の一覧に出す1行
-export async function verifySummary(env, gid) {
-  const cfg = await loadVc(env, gid);
+export async function verifySummary(env, gid, once = direct) {
+  const cfg = await once(loadVc, env, gid);
   if (!isReady(cfg)) return { ready: false, text: "⬜ 未導入(ロールが未設定)" };
   const parts = [`方式 ${METHODS[cfg.method]?.label ?? cfg.method}`];
   if (cfg.verifiedRoles.length) parts.push(`付与 ${R(cfg.verifiedRoles)}`);

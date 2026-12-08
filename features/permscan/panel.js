@@ -8,6 +8,7 @@
 import { dc, editOriginal } from "../../lib/discord.js";
 import { json, reply, isAdmin } from "../../lib/interactions.js";
 import { noteEmbed } from "../../lib/ui.js";
+import { direct, getJson } from "../../lib/memo.js";
 import { secureLog } from "../secure/store.js";
 import { loadPc, savePc, scan, DANGER_ALL, ADMIN, MARK, namesOf } from "./config.js";
 
@@ -17,18 +18,19 @@ const enc = (bits) => bits.toString(36);
 const dec = (s) => [...String(s ?? "")].reduce((a, c) => a * 36n + BigInt(parseInt(c, 36) || 0), 0n);
 const roleName = (r, gid) => (r.id === gid ? "@everyone" : `<@&${r.id}>`);
 
-async function loadGuild(env, gid) {
-  const [gr, mr] = await Promise.all([dc(env, `/guilds/${gid}`), dc(env, `/guilds/${gid}/members/${env.DISCORD_APP_ID}`)]);
+// once(lib/memo.js)を渡すと、/secure panel の一覧の「botの権限」(check.js)と同じ取得を共有する
+async function loadGuild(env, gid, once = direct) {
+  const [gr, mr] = await Promise.all([once(getJson, env, `/guilds/${gid}`), once(getJson, env, `/guilds/${gid}/members/${env.DISCORD_APP_ID}`)]);
   if (!gr.ok) return { error: gr.status };
-  const guild = await gr.json();
-  const mine = mr.ok ? (await mr.json()).roles : [];
+  const guild = gr.data;
+  const mine = mr.ok ? mr.data.roles : [];
   const pos = new Map(guild.roles.map((r) => [r.id, r.position]));
   return { guild, top: Math.max(0, ...mine.map((id) => pos.get(id) ?? 0)) };
 }
 
 // /secure panel の一覧に出す1行
-export async function permscanSummary(env, gid) {
-  const [cfg, g] = await Promise.all([loadPc(env, gid), loadGuild(env, gid)]);
+export async function permscanSummary(env, gid, once = direct) {
+  const [cfg, g] = await Promise.all([loadPc(env, gid), loadGuild(env, gid, once)]);
   if (g.error) return { ready: true, text: `⚠️ スキャンできませんでした(${g.error})` };
   const hits = scan(g.guild, cfg).filter((x) => !x.excluded);
   if (!hits.length) return { ready: true, text: "✅ 高度な権限を持つロールはありません(対象外を除く)" };

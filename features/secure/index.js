@@ -6,6 +6,7 @@
 import { editOriginal } from "../../lib/discord.js";
 import { json, reply, isAdmin } from "../../lib/interactions.js";
 import { noteEmbed } from "../../lib/ui.js";
+import { memo } from "../../lib/memo.js";
 import { loadSecure, saveSecure } from "./store.js";
 import { permCheck } from "./check.js";
 import { ticketPanel, ticketSummary, setupTicket } from "../ticket/panel.js";
@@ -21,7 +22,7 @@ export const prefix = "sc:";
 const NO_PERM = "この操作には「管理者」権限が必要です。";
 const COLOR = 0x2b2d31;
 
-// モジュールの一覧。summary は一覧に出す1行 { ready, text }、open は編集パネル(check: 設定したチャンネル等が残っているか確かめる)、setup はおまかせ導入(結果の文を返す)
+// モジュールの一覧。summary は一覧に出す1行 { ready, text }(引数の once で読み込みを一覧のほかの欄と共有する。lib/memo.js)、open は編集パネル(check: 設定したチャンネル等が残っているか確かめる)、setup はおまかせ導入(結果の文を返す)
 const MODULES = [
   {
     key: "ticket",
@@ -103,12 +104,14 @@ function setupRow(list) {
 }
 
 // ---------- 一覧 ----------
+// 一覧の各欄(botの権限・各モジュールの1行)は、同じ設定(KV)やサーバー情報(Discord API)を読むので、once でまとめて1回ずつにする
 async function home(env, gid, note = "") {
+  const once = memo();
   const [sec, perm, ...sums] = await Promise.all([
-    loadSecure(env, gid),
-    permCheck(env, gid).catch((e) => ({ ok: false, text: `⚠️ 確認できませんでした(${e.message})` })),
+    once(loadSecure, env, gid),
+    permCheck(env, gid, once).catch((e) => ({ ok: false, text: `⚠️ 確認できませんでした(${e.message})` })),
     // 1つのモジュールの失敗で一覧ごと開けなくならないようにする
-    ...MODULES.map((m) => m.summary(env, gid).catch((e) => (console.error(e), { ready: true, text: `⚠️ 状態を取得できませんでした(${e.message})` }))),
+    ...MODULES.map((m) => m.summary(env, gid, once).catch((e) => (console.error(e), { ready: true, text: `⚠️ 状態を取得できませんでした(${e.message})` }))),
   ]);
   const fields = [
     ...MODULES.map((m, n) => ({ name: `${m.emoji} ${m.name}`, value: sums[n].text })),

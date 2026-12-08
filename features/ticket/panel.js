@@ -13,6 +13,7 @@ import { putPanel, refreshPanels } from "../../lib/posted.js";
 import { applyRules, rulesNote } from "../../lib/special.js";
 import { json, reply, isAdmin } from "../../lib/interactions.js";
 import { appearanceOf, noteEmbed } from "../../lib/ui.js";
+import { direct } from "../../lib/memo.js";
 import { syncStaffRole } from "./staff.js";
 import { PERM, loadTc, saveTc, str, label, textInput, modalValues, findMissing, panelMessage, panelModal, formModal, channelRules, RULES_TEXT } from "./config.js";
 
@@ -23,8 +24,8 @@ const COLOR = 0x5865f2;
 export const isReady = (cfg) => Boolean(cfg.logChannelId);
 
 // /secure panel の一覧に出す1行
-export async function ticketSummary(env, gid) {
-  const cfg = await loadTc(env, gid);
+export async function ticketSummary(env, gid, once = direct) {
+  const cfg = await once(loadTc, env, gid);
   if (!isReady(cfg)) return { ready: false, text: "⬜ 未導入(ログチャンネルが未設定)" };
   return {
     ready: true,
