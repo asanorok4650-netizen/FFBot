@@ -2,7 +2,7 @@
 //
 // パネルの部品(最大5行):
 //   1. 認証後に付与するロール(最大5)  2. 未認証ロール(参加時に付与・認証時に解除)  3. 方式
-//   4. [参加時に付与: オン/オフ] [認証の条件(アカウント日数・Web認証の Tor/VPN)] [パネルの文面] [認証チャンネルの権限] [← 一覧に戻る]
+//   4. [参加時に付与: オン/オフ] [条件・再認証(アカウント日数・Web認証の Tor/VPN・警告時の自動再認証・再認証のお願い文)] [パネルの文面] [認証チャンネルの権限] [← 一覧に戻る]
 //   5. 認証パネルを送るチャンネル(選ぶとすぐ送信。送り済みのチャンネルなら書き換え)
 // 認証チャンネル(最後にパネルを送ったチャンネル)は、送ったとき・ロールの設定を変えたときに権限を自動設定する(誰も発言できない など。config.js channelRules)
 // パネルの文面を変えたら、送信済みのパネル(lib/posted.js)も書き換える
@@ -14,7 +14,7 @@ import { roleProblems } from "../../lib/roles.js";
 import { pokeGateway } from "../../lib/gateway.js";
 import { putPanel, refreshPanels } from "../../lib/posted.js";
 import { applyRules, rulesNote, toOverwrites } from "../../lib/special.js";
-import { loadVc, saveVc, isReady, joinActive, panelMessage, channelRules, rulesText, METHODS, NET_POLICIES } from "./config.js";
+import { loadVc, saveVc, isReady, joinActive, panelMessage, channelRules, rulesText, METHODS, NET_POLICIES, REVERIFY_TEXT, REVERIFY_MAX } from "./config.js";
 import { hashReady } from "./store.js";
 import { RETENTION_DAYS } from "./web.js";
 import { loadSecure } from "../secure/store.js";
@@ -55,6 +55,7 @@ export async function verifyPanel(env, gid, note = "") {
     `**参加時に未認証ロールを付与:** ${cfg.joinRole ? (cfg.unverifiedRole ? "オン" : "オン ⚠️ 未認証ロールが未設定") : "オフ"}`,
     `**アカウント作成からの日数:** ${cfg.minAgeDays ? `${cfg.minAgeDays}日未満は認証不可` : "制限なし"}`,
     ...(cfg.method === "web" ? [`**Web認証:** Tor → ${NET_POLICIES[cfg.torPolicy]?.label} / VPN(推測)→ ${NET_POLICIES[cfg.vpnPolicy]?.label}(記録は${RETENTION_DAYS}日で消去)`] : []),
+    `**再認証:** 警告時の自動 ${cfg.autoReverify ? `オン(Web認証の記録がない認証済みの人に、DM で再認証を求める)${cfg.method === "web" ? "" : " ⚠️ 方式が Web認証のときだけ動きます"}` : "オフ"} / お願い文 ${cfg.reverifyText ? "変更済み" : "既定"}(右クリック →「再認証させる」でも使う)`,
     `**パネル:** ${cfg.panel.title}${cfg.posts.length ? `(送信済み ${cfg.posts.map((p) => `<#${p.c}>`).join(" ")})` : ""}`,
     `**認証チャンネル:** ${cfg.channelId ? `<#${cfg.channelId}> — ${rulesText(cfg)}` : "未設定(パネルを送ったチャンネルになります)"}`,
   ];
@@ -94,7 +95,7 @@ export async function verifyPanel(env, gid, note = "") {
         type: 1,
         components: [
           button("verify_p:join", `👋 参加時に付与: ${cfg.joinRole ? "オン" : "オフ"}`, cfg.joinRole ? 3 : 2),
-          button("verify_p:age", "⚙️ 認証の条件"),
+          button("verify_p:age", "⚙️ 条件・再認証"),
           button("verify_p:edit", "✏️ パネルの文面"),
           { ...button("verify_p:perms", "🔒 チャンネルの権限"), disabled: !cfg.channelId },
           button("sc:home", "← 一覧に戻る"),
@@ -162,7 +163,7 @@ export async function setupVerify(i, env) {
 // ---------- 操作 ----------
 const update = async (env, gid, note) => json({ type: 7, data: await verifyPanel(env, gid, note) });
 
-// 認証の条件: アカウント作成からの日数と、Web認証の Tor・VPN の扱い
+// 条件・再認証: アカウント作成からの日数、Web認証の Tor・VPN の扱い、警告時の自動再認証、再認証のお願い文(モーダルの上限の5項目)
 const policySelect = (id, value) => ({
   type: 3,
   custom_id: id,
@@ -172,11 +173,25 @@ const ageModal = (cfg) => ({
   type: 9,
   data: {
     custom_id: "verify_m:age",
-    title: "認証の条件",
+    title: "認証の条件・再認証",
     components: [
       label("この日数未満のアカウントは認証不可(0で制限なし、最大365)", textInput("days", { value: String(cfg.minAgeDays), max: 3 })),
       label("Web認証: Tor からのとき", policySelect("tor", cfg.torPolicy)),
       label("Web認証: VPN・データセンター(推測)からのとき", policySelect("vpn", cfg.vpnPolicy)),
+      label("警告されたら自動で再認証(Web認証の記録がない人)", {
+        type: 3,
+        custom_id: "auto",
+        options: [
+          { label: "オン", value: "on", description: "方式が Web認証のとき、記録のない認証済みの人に再認証を求める", default: cfg.autoReverify },
+          { label: "オフ", value: "off", default: !cfg.autoReverify },
+        ],
+      }),
+      {
+        type: 18,
+        label: "再認証のお願い文(DM の本文)",
+        description: "空にすると既定の文。サーバー名・理由・認証パネルへのボタンは自動で付きます",
+        component: { type: 4, custom_id: "rtext", style: 2, required: false, max_length: REVERIFY_MAX, placeholder: REVERIFY_TEXT.slice(0, 100), ...(cfg.reverifyText ? { value: cfg.reverifyText } : {}) },
+      },
     ],
   },
 });
@@ -258,7 +273,10 @@ export async function handlePanel(i, env, ctx) {
       const d = Number(str(m.days));
       if (!Number.isInteger(d) || d < 0 || d > 365) return update(env, gid, "⚠️ 0〜365 の整数で入力してください。");
       const pol = (x, old) => (NET_POLICIES[x?.[0]] ? x[0] : old);
-      return set({ minAgeDays: d, torPolicy: pol(m.tor, cfg.torPolicy), vpnPolicy: pol(m.vpn, cfg.vpnPolicy) }, "保存しました。");
+      const autoReverify = m.auto?.[0] ? m.auto[0] === "on" : cfg.autoReverify;
+      const reverifyText = m.rtext === undefined ? cfg.reverifyText : str(m.rtext).slice(0, REVERIFY_MAX);
+      const warn = autoReverify && cfg.method !== "web" ? "\n⚠️ 警告時の自動再認証は、方式が Web認証のときだけ動きます。" : "";
+      return set({ minAgeDays: d, torPolicy: pol(m.tor, cfg.torPolicy), vpnPolicy: pol(m.vpn, cfg.vpnPolicy), autoReverify, reverifyText }, `保存しました。${warn}`);
     }
     case "verify_m:edit": {
       const next = { ...cfg, panel: appearanceOf(i) };

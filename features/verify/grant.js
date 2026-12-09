@@ -6,11 +6,15 @@ const DAY = 24 * 60 * 60_000;
 const createdAt = (id) => Number((BigInt(id) >> 22n) + 1420070400000n);
 
 // 認証できないときは理由の文、できるなら null。member = { user: { id }, roles }(インタラクションの member、または GET /guilds/{id}/members/{user})
+// 認証済みか: 認証後のロールをすべて持ち、未認証ロールを持たない
+export function isVerified(roles, cfg) {
+  const has = new Set(roles ?? []);
+  return cfg.verifiedRoles.every((r) => has.has(r)) && !(cfg.unverifiedRole && has.has(cfg.unverifiedRole));
+}
+
 export function precheck(member, cfg) {
   if (!isReady(cfg)) return "認証の設定がまだ終わっていません。管理者に連絡してください。";
-  const roles = new Set(member.roles ?? []);
-  const done = cfg.verifiedRoles.every((r) => roles.has(r)) && !(cfg.unverifiedRole && roles.has(cfg.unverifiedRole));
-  if (done) return "すでに認証済みです。";
+  if (isVerified(member.roles, cfg)) return "すでに認証済みです。";
   if (cfg.minAgeDays > 0) {
     const age = Date.now() - createdAt(member.user.id);
     if (age < cfg.minAgeDays * DAY) {
@@ -50,3 +54,20 @@ export const ROLE_FAIL_LOG = (uid) => ({
   color: 0xed4245,
 });
 export const ROLE_FAIL_TEXT = "⚠️ ロールを変更できませんでした。管理者に連絡してください(botの権限・ロールの位置の問題です)。";
+
+// applyRoles の逆(再認証させるとき。reverify.js): 持っている認証用ロールを外して、未認証ロールを付ける
+// 戻り値: { removed: 外せたロール, failed: 変更できなかったロール, added: 未認証ロールを付けたか }
+export async function revokeRoles(env, gid, uid, roles, cfg, reason) {
+  const has = new Set(roles ?? []);
+  const remove = cfg.verifiedRoles.filter((r) => has.has(r));
+  const add = cfg.unverifiedRole && !has.has(cfg.unverifiedRole) ? [cfg.unverifiedRole] : [];
+  const [rm, ad] = await Promise.all([
+    Promise.all(remove.map((r) => setRole(env, gid, uid, r, "DELETE", reason))),
+    Promise.all(add.map((r) => setRole(env, gid, uid, r, "PUT", reason))),
+  ]);
+  return {
+    removed: remove.filter((_, n) => rm[n]),
+    failed: [...remove.filter((_, n) => !rm[n]), ...add.filter((_, n) => !ad[n])],
+    added: add.length > 0 && ad[0],
+  };
+}

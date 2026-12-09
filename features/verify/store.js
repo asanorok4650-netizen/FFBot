@@ -42,3 +42,8 @@ export async function saveMarks(env, gid, uid, hashes) {
 
 // 古い記録を消す
 export const purgeMarks = (env, before) => env.DB.prepare("DELETE FROM verify_marks WHERE created_at < ?").bind(before).run();
+
+// この人のフィンガープリントの記録があるか(警告時の自動再認証で、Web認証を通ったことがあるかを見る。reverify.js)
+export async function hasPrint(env, gid, uid) {
+  return Boolean(await env.DB.prepare("SELECT 1 FROM verify_marks WHERE guild_id = ?1 AND kind = 'f' AND user_id = ?2 LIMIT 1").bind(gid, uid).first());
+}
