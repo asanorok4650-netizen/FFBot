@@ -173,7 +173,7 @@ Botグループには、botに「ロールの管理」権限と、Botロール�
 
 ```
 worker.js                 振り分けだけ(コマンド名・custom_id の先頭で機能を選ぶ)
-lib/                      共通部品(Discord API・署名検証・コマンドの共通設定・案内ページとプライバシーポリシー page.js、送信済みパネルの書き換え posted.js、特殊なチャンネルの権限 special.js、1回の処理の中で同じ読み込みをまとめる memo.js)
+lib/                      共通部品(Discord API・署名検証・コマンドの共通設定・案内ページ・プライバシーポリシー・利用規約 page.js、送信済みパネルの書き換え posted.js、特殊なチャンネルの権限 special.js、1回の処理の中で同じ読み込みをまとめる memo.js)
 features/
   index.js                機能の一覧(新しい機能はここに1行足す)
   bump/                   /bump(入口 index.js、コマンド定義 command.js、編集パネル panel.js、検知・通知 notify.js、KV・D1 store.js、掲示板 boards.js)
@@ -204,7 +204,7 @@ scripts/register-commands.mjs   各機能の command を集めて登録
 - `SUBREQUEST_BUDGET` 任意。1回のcronで使うサブリクエスト数の上限(無料枠は既定の35、有料プランなら900など)
 - `POLL_EVERY_MIN` 任意。cronでチャンネルのメッセージを取得してbumpを探す間隔(分、既定10)。Gatewayの取りこぼし対策の予備なので、Gatewayを使わない場合は 1 にする
 - `GATEWAY_SECRET` (シークレット) / `GATEWAY_HEALTH_URL` Gateway(Render)を使うときに設定(gateway/README.md)
-- `PRIVACY_CONTACT` 任意。プライバシーポリシー(`/privacy`)に載せる運営者の連絡先(メールアドレス・URL・Discord のユーザー名など)。botを公開するなら設定する
+- `PRIVACY_CONTACT` 任意。利用規約(`/terms`)とプライバシーポリシー(`/privacy`)に載せる運営者の連絡先(メールアドレス・URL・Discord のユーザー名など)。botを公開するなら設定する
 - `VERIFY_HASH_KEY` (シークレット) 認証の Web認証を使うときに設定。長いランダムな文字列(`npx wrangler secret put VERIFY_HASH_KEY`)。変えると、それまでの記録と照合できなくなる
 
 ## デプロイ手順
@@ -212,6 +212,7 @@ scripts/register-commands.mjs   各機能の command を集めて登録
 1. 上の環境変数を設定してデプロイ
    - D1 は、新しく作るなら `wrangler d1 execute ffbot --remote --file=schema.sql`。作成済みなら `migrations/` の未適用のものを番号順に流す(例 `--file=migrations/010-verify-web.sql`)
 2. Discord Developer Portal の Interactions Endpoint URL に `https://<worker>/interactions` を登録
+   - 公開するなら、同じ General Information の Terms of Service URL に `https://<worker>/terms`、Privacy Policy URL に `https://<worker>/privacy` も登録する
 3. `DISCORD_TOKEN=... DISCORD_APP_ID=... npm run register` でコマンドを登録(コマンドを変えたときだけ)
 4. Worker のトップページ(`/`)にある招待リンクでサーバーに追加して、`/bump panel` で通知チャンネルを選ぶ
    (招待リンクは全機能に必要な権限を要求する。前の招待リンクで追加したサーバーは、同じリンクで招待し直すと権限が追加される)
