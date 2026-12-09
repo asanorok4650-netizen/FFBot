@@ -4,7 +4,7 @@
 import { dc, send } from "../../lib/discord.js";
 import { secureLog } from "../secure/store.js";
 import { loadLc, POSTABLE, describeBits } from "./config.js";
-import { acquire, release, nextRows, markRows, finishIfDone, counts } from "./store.js";
+import { acquire, release, nextRows, markRows, abortRows, finishIfDone, counts } from "./store.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -36,16 +36,27 @@ export async function step(env, gid, limit) {
     const cfg = st.announce ? await loadLc(env, gid) : null;
     // 1件あたりの回数(権限 + お知らせ)。最初のチャンネル一覧と、完了時のログの分を残しておく
     const per = st.announce ? 2 : 1;
+    let r = null;
+    let aborted = 0; // 打ち切ったときのステータス
     const rows = await nextRows(env, gid, locking ? "pending" : "locked", Math.floor((limit - 2) / per));
 
     if (rows.length) {
       // 今の上書きを見るため、チャンネル一覧を1回だけ取る
       used++;
-      const r = await dc(env, `/guilds/${gid}/channels`);
-      if (!r.ok) {
+      r = await dc(env, `/guilds/${gid}/channels`);
+      if (r.status === 403 || r.status === 404) {
+        // botがサーバーから外された・権限がないなど、やり直しても直らない。毎分のcronで呼び続けないよう、残りを失敗にして打ち切る
+        console.error(`lockdown: guild ${gid} のチャンネル一覧を取得できないので打ち切ります (${r.status})`);
+        aborted = r.status;
+        await abortRows(env, gid, locking ? "pending" : "locked", locking ? "failed" : "stuck");
+      } else if (!r.ok) {
+        // 一時的なエラー(5xx・429など)は、次のcronでやり直す
         console.error(`lockdown: guild ${gid} のチャンネル一覧を取得できませんでした (${r.status})`);
         return used;
       }
+    }
+
+    if (rows.length && !aborted) {
       const byId = new Map((await r.json()).map((c) => [c.id, c]));
       const reason = `/secure panel(ロックダウン): ${locking ? "開始" : "解除"}`;
       const updates = [];
@@ -93,6 +104,7 @@ export async function step(env, gid, limit) {
         description: [
           `止めた権限: ${describeBits(bits)}`,
           locking ? `ロックしたチャンネル: ${c.locked ?? 0}件` : `元に戻したチャンネル: ${c.restored ?? 0}件`,
+          aborted ? `⚠️ チャンネル一覧を取得できなかったため(${aborted})、途中で打ち切りました。botがサーバーにいるか、「チャンネルを見る」「ロールの管理」権限を確認してください` : "",
           locking && c.failed ? `⚠️ ロックできなかった: ${c.failed}件(botの「ロールの管理」権限と、そのチャンネルでのbotの権限を確認してください)` : "",
           !locking && c.stuck ? `⚠️ 元に戻せなかった: ${c.stuck}件(ロックされたままです。チャンネルの権限を手動で直してください)` : "",
         ]
