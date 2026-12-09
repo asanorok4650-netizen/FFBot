@@ -254,7 +254,7 @@ function renderPage(t, nonce) {
 <li>ブラウザの特徴(画面の大きさ・タイムゾーン・描画の特徴など)から作った値</li>
 <li>IPアドレスと、接続元のネットワーク(Tor・VPN かどうか)</li>
 </ul>
-<p class="note">これらはそのまま保存せず、このサーバー専用の値(ハッシュ)にしてから保存し、${RETENTION_DAYS}日で消します。ほかのサーバーの記録とは結びつきません。詳しくは <a href="/privacy" target="_blank" rel="noopener">プライバシーポリシー</a> をご覧ください。</p>
+<p class="note">これらはそのまま保存せず、このサーバー専用の値(ハッシュ)にしてから保存し、${RETENTION_DAYS}日で消します。ほかのサーバーの記録とは結びつきません。詳しくは <a href="/privacy" target="_blank" rel="noopener">プライバシーポリシー</a> をご覧ください。認証すると、<a href="/terms" target="_blank" rel="noopener">利用規約</a> に同意したものとみなします。</p>
 <button id="go">同意して認証する</button>
 <p id="out" class="msg" hidden></p>`;
   return `<!DOCTYPE html>
