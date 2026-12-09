@@ -5,7 +5,9 @@ import { colorOf } from "../../lib/ui.js";
 import { BIT, TALK, BOT_POST } from "../../lib/special.js";
 
 export const DEFAULTS = {
-  method: "button", // button(ボタンのみ) / math(計算問題) / code(コード入力)
+  method: "button", // button(ボタンのみ) / math(計算問題) / code(コード入力) / web(Web認証・サブ垢対策。web.js)
+  torPolicy: "block", // Web認証で Tor からのとき: block(拒否) / log(認証してログに出す) / allow(何もしない)
+  vpnPolicy: "log", // Web認証で VPN・データセンター(推測)からのとき: 同上
   verifiedRoles: [], // 認証したら付与するロール(最大5)
   unverifiedRole: null, // 未認証ロール(参加時に付与・認証時に解除)
   joinRole: false, // 参加時に未認証ロールを付与する(Gateway と Server Members Intent が必要)
@@ -26,6 +28,14 @@ export const METHODS = {
   button: { label: "ボタンのみ", description: "ボタンを押すだけで認証(一番かんたん)" },
   math: { label: "計算問題", description: "表示された足し算・引き算の答えを入力" },
   code: { label: "コード入力", description: "表示された6文字のコードを入力" },
+  web: { label: "Web認証(サブ垢対策)", description: "ブラウザで認証。同じ端末・ブラウザのサブ垢を見つける" },
+};
+
+// Web認証の Tor・VPN の扱い
+export const NET_POLICIES = {
+  block: { label: "拒否", description: "認証させない(ログに出す)" },
+  log: { label: "認証してログに出す", description: "認証させて、セキュリティログに接続元を出す" },
+  allow: { label: "何もしない", description: "ふつうに認証させる" },
 };
 
 const cfgKey = (gid) => `verify:cfg:${gid}`;

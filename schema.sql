@@ -1,6 +1,6 @@
 -- bump状態のテーブル(D1: ffbot)。サーバー×ボードごとに1行
 -- 新規作成: wrangler d1 execute ffbot --remote --file=schema.sql
--- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql、004-rr-dashboard.sql、005-lockdown.sql、006-honeypot.sql、007-warn.sql、008-warn-appeal.sql、009-warn-appeal-retry.sql)
+-- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql、004-rr-dashboard.sql、005-lockdown.sql、006-honeypot.sql、007-warn.sql、008-warn-appeal.sql、009-warn-appeal-retry.sql、010-verify-web.sql)
 -- phase: watching(bump待ち) / cooldown(通知待ち) / notifying(通知を送信中。claimed_at から2分たつと別の呼び出しが取り直せる)
 -- last_seen: この時刻より後のbumpだけを拾う基準(ms) / bumped_at: 直近のbump時刻(ms) / claimed_at: 通知の送信権を取った時刻(ms)
 CREATE TABLE IF NOT EXISTS bump_state (
@@ -147,3 +147,16 @@ CREATE TABLE IF NOT EXISTS warn_appeals (
 );
 CREATE INDEX IF NOT EXISTS idx_warn_appeals_user ON warn_appeals (guild_id, user_id, state);
 CREATE INDEX IF NOT EXISTS idx_warn_appeals_role ON warn_appeals (role_id, timeout_until);
+
+-- verify_marks: 認証の Web認証(サブ垢対策)の記録。サーバー×ユーザーごとに、種類ごとの HMAC を1行ずつ
+--   kind: d(端末ID。ブラウザに保存したランダムなID) / f(ブラウザのフィンガープリント) / i(IPアドレス。IPv6 は先頭 /64)
+--   hash: サーバーごとに別の値になる HMAC(シークレット VERIFY_HASH_KEY)。生の値は保存しない / created_at: 最後に記録した時刻(ms。180日で消す)
+CREATE TABLE IF NOT EXISTS verify_marks (
+  guild_id   TEXT    NOT NULL,
+  kind       TEXT    NOT NULL,
+  hash       TEXT    NOT NULL,
+  user_id    TEXT    NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (guild_id, kind, hash, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_verify_marks_created ON verify_marks (created_at);

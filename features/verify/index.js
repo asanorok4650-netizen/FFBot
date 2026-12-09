@@ -2,21 +2,25 @@
 // 参加時には、Gateway(Render)から転送された MEMBER_ADD を受けて未認証ロールを付与する
 // 設定は /secure panel の認証の編集パネル(panel.js)で行う。このモジュールにスラッシュコマンドはない
 //
-// custom_id: verify_go(認証パネルのボタン)/ verify_ans:<期限>:<署名>(問題のモーダル)/ verify_p:… verify_m:…(編集パネル)
+// custom_id: verify_go(認証パネルのボタン)/ verify_ans:<期限>:<署名>(問題のモーダル)/ verify_p:… verify_m:…(編集パネル)/ verify_rv:…(Web認証の承認待ち。web.js)
+// 方式が web(Web認証・サブ垢対策)のときは、ボタンで本人だけに見えるリンクを返し、Worker のページで認証する(web.js)
 // 問題の答えは保存しない。「サーバー・ユーザー・期限・答え」の署名を custom_id に入れ、送信された答えで署名を作り直して照合する
-import { dc, editOriginal } from "../../lib/discord.js";
+import { editOriginal } from "../../lib/discord.js";
 import { json, reply } from "../../lib/interactions.js";
 import { label, textInput, modalValues } from "../../lib/ui.js";
 import { sign, rand, randomCode, normalize, expOf, expired } from "../../lib/challenge.js";
 import { secureLog } from "../secure/store.js";
-import { loadVc, joinGuilds, joinActive, isReady } from "./config.js";
+import { precheck, setRole, applyRoles, ROLE_FAIL_LOG, ROLE_FAIL_TEXT } from "./grant.js";
+import { loadVc, joinGuilds, joinActive } from "./config.js";
+import { hashReady } from "./store.js";
+import { webLink, handleReview } from "./web.js";
 import { handlePanel } from "./panel.js";
 
 export const prefix = "verify_";
 export const key = "verify"; // /internal/targets での名前(command がないため)
+export { scheduled } from "./web.js"; // Web認証の古い記録を1日1回消す
 
 const CHALLENGE_MS = 5 * 60_000; // 問題の有効期限
-const DAY = 24 * 60 * 60_000;
 
 // Gateway(Render)が転送前の絞り込みに使う一覧: { guildIds: [参加時に未認証ロールを付けるサーバー] }
 export async function gatewayTargets(env) {
@@ -37,51 +41,16 @@ function challenge(method) {
 }
 
 // ---------- 認証できるかの確認 ----------
-const createdAt = (id) => Number((BigInt(id) >> 22n) + 1420070400000n);
-
-function precheck(i, cfg) {
-  if (!isReady(cfg)) return "認証の設定がまだ終わっていません。管理者に連絡してください。";
-  const roles = new Set(i.member.roles ?? []);
-  const done = cfg.verifiedRoles.every((r) => roles.has(r)) && !(cfg.unverifiedRole && roles.has(cfg.unverifiedRole));
-  if (done) return "すでに認証済みです。";
-  if (cfg.minAgeDays > 0) {
-    const age = Date.now() - createdAt(i.member.user.id);
-    if (age < cfg.minAgeDays * DAY) {
-      return `アカウントを作成してから${cfg.minAgeDays}日以上たつと認証できます(あと約${Math.ceil((cfg.minAgeDays * DAY - age) / DAY)}日)。`;
-    }
-  }
-  return null;
-}
-
-// ---------- ロールの付与・解除 ----------
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function setRole(env, gid, uid, rid, method, reason) {
-  for (let n = 0; n < 3; n++) {
-    const r = await dc(env, `/guilds/${gid}/members/${uid}/roles/${rid}`, { method, headers: { "X-Audit-Log-Reason": encodeURIComponent(reason) } });
-    if (r.status !== 429) return r.ok;
-    const wait = (await r.json().catch(() => ({}))).retry_after ?? 1;
-    await sleep(Math.min(wait, 5) * 1000);
-  }
-  return false;
-}
-
 // 認証用ロールを付与して、未認証ロールを外す。持っているロールはインタラクションに入っているので、取得し直さない
 async function grant(i, env, cfg) {
   const gid = i.guild_id;
   const uid = i.member.user.id;
-  const has = new Set(i.member.roles ?? []);
-  const add = cfg.verifiedRoles.filter((r) => !has.has(r));
-  const remove = cfg.unverifiedRole && has.has(cfg.unverifiedRole) ? [cfg.unverifiedRole] : [];
-  const results = await Promise.all([
-    ...add.map((r) => setRole(env, gid, uid, r, "PUT", "認証")),
-    ...remove.map((r) => setRole(env, gid, uid, r, "DELETE", "認証")),
-  ]);
-  if (results.every(Boolean)) {
+  if (await applyRoles(env, gid, uid, i.member.roles, cfg)) {
     await secureLog(env, gid, { title: "✅ 認証", description: `<@${uid}> が認証しました`, color: 0x57f287 });
     return "✅ 認証しました。";
   }
-  await secureLog(env, gid, { title: "⚠️ 認証のロール変更に失敗", description: `<@${uid}>: botの「ロールの管理」権限と、botのロールが付与・解除するロールより上にあるか確認してください。`, color: 0xed4245 });
-  return "⚠️ ロールを変更できませんでした。管理者に連絡してください(botの権限・ロールの位置の問題です)。";
+  await secureLog(env, gid, ROLE_FAIL_LOG(uid));
+  return ROLE_FAIL_TEXT;
 }
 
 // 先に「考え中」(本人だけに見える)で応答して、ロールを変えてから書き換える
@@ -95,15 +64,28 @@ export async function handleComponent(i, env, ctx) {
   if (!i.guild_id) return reply("サーバーの中で使ってください。");
   const id = i.data.custom_id ?? "";
   if (id.startsWith("verify_p:") || id.startsWith("verify_m:")) return handlePanel(i, env, ctx);
+  if (id.startsWith("verify_rv:")) return handleReview(i, env, ctx);
 
   const gid = i.guild_id;
   const uid = i.member.user.id;
 
   if (id === "verify_go") {
     const cfg = await loadVc(env, gid);
-    const problem = precheck(i, cfg);
+    const problem = precheck(i.member, cfg);
     if (problem) return reply(problem);
     if (cfg.method === "button") return grantLater(i, env, ctx, cfg);
+    if (cfg.method === "web") {
+      if (!hashReady(env) || !i.origin) return reply("Web認証の準備ができていません。管理者に連絡してください。");
+      const url = await webLink(env, i.origin, gid, uid);
+      return json({
+        type: 4,
+        data: {
+          flags: 64,
+          content: "下のボタンからブラウザを開いて認証してください(10分以内)。\nサブアカウント対策のため、ブラウザの情報と接続元を確認します。",
+          components: [{ type: 1, components: [{ type: 2, style: 5, label: "ブラウザで認証する", url }] }],
+        },
+      });
+    }
 
     const c = challenge(cfg.method);
     const exp = expOf(CHALLENGE_MS);
@@ -124,7 +106,7 @@ export async function handleComponent(i, env, ctx) {
     const answer = normalize(modalValues(i).answer);
     if ((await sign(env, "verify", `${gid}:${uid}:${exp}:${answer}`)) !== sig) return reply("答えが違います。もう一度ボタンを押して、新しい問題に答えてください。");
     const cfg = await loadVc(env, gid);
-    const problem = precheck(i, cfg);
+    const problem = precheck(i.member, cfg);
     if (problem) return reply(problem);
     return grantLater(i, env, ctx, cfg);
   }

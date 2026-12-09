@@ -2,7 +2,7 @@
 //
 // パネルの部品(最大5行):
 //   1. 認証後に付与するロール(最大5)  2. 未認証ロール(参加時に付与・認証時に解除)  3. 方式
-//   4. [参加時に付与: オン/オフ] [アカウント日数] [パネルの文面] [認証チャンネルの権限] [← 一覧に戻る]
+//   4. [参加時に付与: オン/オフ] [認証の条件(アカウント日数・Web認証の Tor/VPN)] [パネルの文面] [認証チャンネルの権限] [← 一覧に戻る]
 //   5. 認証パネルを送るチャンネル(選ぶとすぐ送信。送り済みのチャンネルなら書き換え)
 // 認証チャンネル(最後にパネルを送ったチャンネル)は、送ったとき・ロールの設定を変えたときに権限を自動設定する(誰も発言できない など。config.js channelRules)
 // パネルの文面を変えたら、送信済みのパネル(lib/posted.js)も書き換える
@@ -14,11 +14,15 @@ import { roleProblems } from "../../lib/roles.js";
 import { pokeGateway } from "../../lib/gateway.js";
 import { putPanel, refreshPanels } from "../../lib/posted.js";
 import { applyRules, rulesNote, toOverwrites } from "../../lib/special.js";
-import { loadVc, saveVc, isReady, joinActive, panelMessage, channelRules, rulesText, METHODS } from "./config.js";
+import { loadVc, saveVc, isReady, joinActive, panelMessage, channelRules, rulesText, METHODS, NET_POLICIES } from "./config.js";
+import { hashReady } from "./store.js";
+import { RETENTION_DAYS } from "./web.js";
+import { loadSecure } from "../secure/store.js";
 
 const NO_PERM = "この操作には「管理者」権限が必要です。";
 const R = (ids) => ids.map((id) => `<@&${id}>`).join(" ");
 const JOIN_NOTE = "参加時の付与には、Gateway(Render)の環境変数 `ENABLE_GUILD_MEMBERS=1` と、Developer Portal の Server Members Intent が必要です(`/gateway check` で確認できます)。";
+const NO_KEY_NOTE = "Web認証には、Worker のシークレット `VERIFY_HASH_KEY`(長いランダムな文字列)と、D1 のマイグレーション `010-verify-web.sql` が必要です。";
 const HIDE_NOTE = "未認証の人から他のチャンネルを隠すには、各カテゴリ・チャンネルで未認証ロールの「チャンネルを見る」を拒否してください(`/channelrole panel` の deny でまとめて設定できます)。";
 
 // 認証チャンネルの権限を設定する。{ note(結果の文), applied(設定できたか) } を返す
@@ -50,9 +54,14 @@ export async function verifyPanel(env, gid, note = "") {
     `**未認証ロール:** ${cfg.unverifiedRole ? `<@&${cfg.unverifiedRole}>(認証時に解除)` : "なし"}`,
     `**参加時に未認証ロールを付与:** ${cfg.joinRole ? (cfg.unverifiedRole ? "オン" : "オン ⚠️ 未認証ロールが未設定") : "オフ"}`,
     `**アカウント作成からの日数:** ${cfg.minAgeDays ? `${cfg.minAgeDays}日未満は認証不可` : "制限なし"}`,
+    ...(cfg.method === "web" ? [`**Web認証:** Tor → ${NET_POLICIES[cfg.torPolicy]?.label} / VPN(推測)→ ${NET_POLICIES[cfg.vpnPolicy]?.label}(記録は${RETENTION_DAYS}日で消去)`] : []),
     `**パネル:** ${cfg.panel.title}${cfg.posts.length ? `(送信済み ${cfg.posts.map((p) => `<#${p.c}>`).join(" ")})` : ""}`,
     `**認証チャンネル:** ${cfg.channelId ? `<#${cfg.channelId}> — ${rulesText(cfg)}` : "未設定(パネルを送ったチャンネルになります)"}`,
   ];
+  if (cfg.method === "web") {
+    if (!hashReady(env)) lines.push("", `⚠️ ${NO_KEY_NOTE}`);
+    if (!(await loadSecure(env, gid)).logChannelId) lines.push("", "⚠️ サブ垢の疑いがあるときの承認・拒否は、セキュリティログに出します。/secure panel でセキュリティログのチャンネルを設定してください(未設定だと、疑いのある人は認証できません)。");
+  }
   if (cfg.joinRole) lines.push("", `※ ${JOIN_NOTE}`);
   if (cfg.unverifiedRole) lines.push("", `※ ${HIDE_NOTE}`);
   const def = (ids) => (ids.length ? { default_values: ids.map((id) => ({ id, type: "role" })) } : {});
@@ -85,7 +94,7 @@ export async function verifyPanel(env, gid, note = "") {
         type: 1,
         components: [
           button("verify_p:join", `👋 参加時に付与: ${cfg.joinRole ? "オン" : "オフ"}`, cfg.joinRole ? 3 : 2),
-          button("verify_p:age", "📅 アカウント日数"),
+          button("verify_p:age", "⚙️ 認証の条件"),
           button("verify_p:edit", "✏️ パネルの文面"),
           { ...button("verify_p:perms", "🔒 チャンネルの権限"), disabled: !cfg.channelId },
           button("sc:home", "← 一覧に戻る"),
@@ -153,12 +162,22 @@ export async function setupVerify(i, env) {
 // ---------- 操作 ----------
 const update = async (env, gid, note) => json({ type: 7, data: await verifyPanel(env, gid, note) });
 
+// 認証の条件: アカウント作成からの日数と、Web認証の Tor・VPN の扱い
+const policySelect = (id, value) => ({
+  type: 3,
+  custom_id: id,
+  options: Object.entries(NET_POLICIES).map(([v, p]) => ({ label: p.label, value: v, description: p.description, default: v === value })),
+});
 const ageModal = (cfg) => ({
   type: 9,
   data: {
     custom_id: "verify_m:age",
-    title: "アカウント作成からの日数",
-    components: [label("この日数未満のアカウントは認証不可(0で制限なし、最大365)", textInput("days", { value: String(cfg.minAgeDays), max: 3 }))],
+    title: "認証の条件",
+    components: [
+      label("この日数未満のアカウントは認証不可(0で制限なし、最大365)", textInput("days", { value: String(cfg.minAgeDays), max: 3 })),
+      label("Web認証: Tor からのとき", policySelect("tor", cfg.torPolicy)),
+      label("Web認証: VPN・データセンター(推測)からのとき", policySelect("vpn", cfg.vpnPolicy)),
+    ],
   },
 });
 
@@ -218,8 +237,11 @@ export async function handlePanel(i, env, ctx) {
       if (unv && cfg.verifiedRoles.includes(unv)) return update(env, gid, "⚠️ 認証後に付与するロールと同じロールは、未認証ロールにできません。");
       return setRoles({ unverifiedRole: unv }, async () => (unv ? checkRoles([unv]) : ""));
     }
-    case "verify_p:method":
-      return set({ method: METHODS[v[0]] ? v[0] : "button" });
+    case "verify_p:method": {
+      const method = METHODS[v[0]] ? v[0] : "button";
+      if (method === "web" && !hashReady(env)) return update(env, gid, `⚠️ ${NO_KEY_NOTE}`);
+      return set({ method });
+    }
     case "verify_p:join": {
       const on = !cfg.joinRole;
       return setRoles({ joinRole: on }, () =>
@@ -232,9 +254,11 @@ export async function handlePanel(i, env, ctx) {
       return json(appearanceModal("verify_m:edit", "認証パネルの編集", cfg.panel));
 
     case "verify_m:age": {
-      const d = Number(str(modalValues(i).days));
+      const m = modalValues(i);
+      const d = Number(str(m.days));
       if (!Number.isInteger(d) || d < 0 || d > 365) return update(env, gid, "⚠️ 0〜365 の整数で入力してください。");
-      return set({ minAgeDays: d }, "保存しました。");
+      const pol = (x, old) => (NET_POLICIES[x?.[0]] ? x[0] : old);
+      return set({ minAgeDays: d, torPolicy: pol(m.tor, cfg.torPolicy), vpnPolicy: pol(m.vpn, cfg.vpnPolicy) }, "保存しました。");
     }
     case "verify_m:edit": {
       const next = { ...cfg, panel: appearanceOf(i) };
