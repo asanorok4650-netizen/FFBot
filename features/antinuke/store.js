@@ -2,7 +2,7 @@
 //   nuke_incidents … 事件1件(id は Gateway が付けたキー。同じ事件が2回届いても1件)。info は表示用の情報(JSON)
 //   nuke_actions   … 事件の操作1件ずつ(監査ログの内容と、消されたものの写し)。restore_state は巻き戻しで使う
 //   nuke_quarantine … 隔離中の人(外したロール・bot のロールの元の権限)。隔離を解くまで残す
-export const MAX_ACTIONS = 300; // 1件の事件で保存する操作の上限(D1 の書き込みを抑える)
+import { MAX_ACTIONS } from "./rules.js"; // 1件の事件で保存する操作の上限(Gateway と共有)
 
 // 事件を作る。すでにあれば false
 export async function createIncident(env, inc) {
@@ -32,9 +32,9 @@ export const setLogMessage = (env, id, channel, message) =>
 export const deleteIncident = (env, id) =>
   env.DB.batch([env.DB.prepare("DELETE FROM nuke_actions WHERE incident_id = ?").bind(id), env.DB.prepare("DELETE FROM nuke_incidents WHERE id = ?").bind(id)]);
 
-// 操作を足す(上限まで)。足した件数を返す
-export async function addActions(env, incidentId, gid, actions) {
-  const { n } = await env.DB.prepare("SELECT COUNT(*) AS n FROM nuke_actions WHERE incident_id = ?").bind(incidentId).first();
+// 操作を足す(上限まで)。足した件数を返す。have: すでに保存してある件数(作ったばかりの事件なら 0。分からなければ数える)
+export async function addActions(env, incidentId, gid, actions, have = null) {
+  const n = have ?? (await env.DB.prepare("SELECT COUNT(*) AS n FROM nuke_actions WHERE incident_id = ?").bind(incidentId).first()).n;
   const list = (actions ?? []).slice(0, Math.max(0, MAX_ACTIONS - n));
   if (!list.length) return 0;
   const stmt = env.DB.prepare("INSERT INTO nuke_actions (incident_id, guild_id, type, target, data, at) VALUES (?, ?, ?, ?, ?, ?)");
@@ -63,7 +63,8 @@ export async function purgeIncidents(env, before) {
   ]);
 }
 
-export const setStatus = (env, id, status) => env.DB.prepare("UPDATE nuke_incidents SET status = ? WHERE id = ?").bind(status, id).run();
+export const setInfoStatus = (env, id, info, status) =>
+  env.DB.prepare("UPDATE nuke_incidents SET info = ?, status = ? WHERE id = ?").bind(JSON.stringify(info), status, id).run();
 
 // ---------- 隔離 ----------
 const parse = (s, d) => {

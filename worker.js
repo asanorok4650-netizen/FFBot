@@ -34,11 +34,10 @@ export default {
     // (一覧を持っていない機能は含めない。Gateway側は、取れていない間は絞らず全部転送する)
     if (req.method === "GET" && url.pathname === "/internal/targets") {
       if (!fromGateway(req, env)) return new Response("unauthorized", { status: 401 });
-      const out = {};
-      for (const f of features) {
-        if (f.gatewayTargets) out[f.key ?? f.command.name] = await f.gatewayTargets(env);
-      }
-      return Response.json(out);
+      // 機能ごとの KV・D1 の読み込みは互いに関係しないので、まとめて待つ
+      const list = features.filter((f) => f.gatewayTargets);
+      const values = await Promise.all(list.map((f) => f.gatewayTargets(env)));
+      return Response.json(Object.fromEntries(list.map((f, n) => [f.key ?? f.command.name, values[n]])));
     }
 
     // Gateway(Render)からのイベント

@@ -5,6 +5,7 @@
 //   レポートラインを超えた → 10秒待って同じころに超えた人をまとめ、Heat の高い順に最大10人を HEAT_REPORT で送る(サーバーごとに reportMin 分に1回まで)
 //     待つ間にも Heat は減るので、ラインを超えたときの Heat(rep)を覚えておき、待ち始めてから超えた人と、いまも超えている人を載せる
 // 再起動(毎日のデプロイなど)で Heat は0に戻る(数分単位の荒らし対策なので、問題にならない)
+// スタッフ(オーナー・管理者・「サーバーの管理」を持つ人)はここで外す(Worker でも確かめるが、送るとサーバー情報の取得が無駄になり、レポートにも載ってしまう)
 import { scoreMessage, decayed, inviteCodes, RECENT_MAX } from "../features/heat/score.js";
 
 const KEEP_MS = 10 * 60_000; // 発言がなくなってから状態を消すまで
@@ -14,8 +15,9 @@ const REPORT_WAIT_MS = 10_000;
 const roundParts = (parts) => Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, Math.round(v)]).filter(([, v]) => v > 0));
 
 // send(event) → Promise<boolean>: Worker に送る / fetchInvite(code) → Promise<{ guild }>: 招待の取得 / guilds() → { [サーバー]: 判定用の設定 } か null(まだ取れていない)
+// isStaff(サーバー, ユーザー, ロール) → スタッフなら true(キャッシュで分からなければ false。Worker が確かめる)
 // now / setTimer はテスト用
-export function createHeat({ send, fetchInvite, guilds, now = Date.now, setTimer = setTimeout, reportWaitMs = REPORT_WAIT_MS }) {
+export function createHeat({ send, fetchInvite, guilds, isStaff = () => false, now = Date.now, setTimer = setTimeout, reportWaitMs = REPORT_WAIT_MS }) {
   const users = new Map(); // "<サーバー>:<ユーザー>" → { heat, parts, at, last, recent, msgs, cool, ch, rep: { at, heat, parts, punished } }
   const reports = new Map(); // サーバー → { timer, next }
   const inviteCache = new Map(); // 招待コード → { guildId, exp }
@@ -75,7 +77,7 @@ export function createHeat({ send, fetchInvite, guilds, now = Date.now, setTimer
     const g = all[d.guild_id];
     if (!g) return;
     const roles = d.member?.roles ?? [];
-    if (g.xc?.includes(d.channel_id) || roles.some((r) => g.xr?.includes(r))) return;
+    if (g.xc?.includes(d.channel_id) || roles.some((r) => g.xr?.includes(r)) || isStaff(d.guild_id, d.author.id, roles)) return;
 
     const codes = g.oi ? inviteCodes(d.content) : [];
     const own = codes.length ? await ownInvites(d.guild_id, codes) : undefined;

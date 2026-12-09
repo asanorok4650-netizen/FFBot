@@ -2,6 +2,7 @@
 //   /secure panel … モジュールの一覧(導入状況・おまかせ導入・編集パネルへの移動)と、セキュリティログの送信先、botの権限チェック(check.js)
 // 各モジュールの編集パネルは、それぞれの機能の panel.js にあり、一覧のメニュー(sc:mod)から開く。サブコマンドは作らない
 // モジュールを増やすときは MODULES に1つ足し、編集パネルの「← 一覧に戻る」ボタンを sc:home にする(コマンドの登録し直しは不要)
+// 監査ログの理由は「/secure panel(<モジュール名>): <操作> (<ユーザー>)」の形にそろえる
 // custom_id: sc:home(一覧) / sc:mod(モジュールを選ぶ) / sc:log(ログの送信先) / sc:setup:<モジュール>(おまかせ導入のボタン) / sc:setupsel(おまかせ導入のメニュー)
 import { editOriginal } from "../../lib/discord.js";
 import { json, reply, isAdmin } from "../../lib/interactions.js";

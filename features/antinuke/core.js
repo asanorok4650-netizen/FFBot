@@ -7,6 +7,7 @@
 // ログのボタン: ♻️ 巻き戻す(an_b:rs:<事件> → 確認 an_b:rsc:<事件>:<期限>:<署名>)/ 🔓 隔離を解く(an_b:rel:<事件>)/ ✅ 確認済み(an_b:ok:<事件>)
 //   押せるのはオーナーと信頼するユーザーだけ。巻き戻しは restore.js(数件ずつ。続きは毎分の cron が restoreStep で進める)
 import { dc, send, editOriginal } from "../../lib/discord.js";
+import { pokeGateway } from "../../lib/gateway.js";
 import { json, reply } from "../../lib/interactions.js";
 import { loadSecure } from "../secure/store.js";
 import { loadAn } from "./config.js";
@@ -19,7 +20,7 @@ import {
   listActions,
   setLogMessage,
   setInfo,
-  setStatus,
+  setInfoStatus,
   deleteIncident,
   startRestore,
   acquireRestore,
@@ -184,43 +185,48 @@ const getJson = async (env, path) => {
 };
 
 // 事件の隔離と、隔離の解除への対処。inc.info を書き換える
+// 隔離中の人が変わったら true(呼び出し側が、ログや DM を出したあとで1回だけ pokeGateway する)
 async function act(env, inc, cfg, { guild, member, me, actions, executorUnq }) {
   const gid = inc.guild_id;
   const fetchMember = async (uid) => (uid === inc.executor ? member : getJson(env, `/guilds/${gid}/members/${uid}`));
+  let changed = false;
   // 先に操作した人を止めてから、解かれた隔離を直す
   if (!QUARANTINED.has(inc.info.q?.state) && (cfg.qkinds.includes(inc.kind) || inc.kind === UNQ || executorUnq)) {
     inc.info.q = await quarantine(env, { gid, uid: inc.executor, guild, member, me, cfg, incidentId: inc.id, reason: `${LABELS[inc.kind] ?? inc.kind}` });
     delete inc.info.q.above;
+    changed = QUARANTINED.has(inc.info.q.state);
   }
   const fix = await fixUnquarantine(env, { gid, actions, guild, me, cfg, incidentId: inc.id, fetchMember });
   if (fix.length) inc.info.fix = [...(inc.info.fix ?? []), ...fix].slice(-10);
+  return changed || fix.length > 0;
 }
 
 export async function handleNuke(ev, env) {
   const gid = ev.guild_id;
   if (!KEY_RE.test(ev.key ?? "") || !ev.key.startsWith(`${gid}-${ev.executor}-`)) return;
   const cfg = await loadAn(env, gid);
-  if (!cfg.enabled) return;
+  // 信頼するユーザーは Gateway が数えないが、設定を変えた直後のずれに備えてここでも除く(保存や Discord API の前に)
+  if (!cfg.enabled || cfg.trusted.includes(ev.executor)) return;
 
   const inc = { id: ev.key, guild_id: gid, executor: ev.executor, kind: LABELS[ev.kind] ? ev.kind : "chDel", created_at: Date.now(), info: { count: Number(ev.count) || null, window: cfg.window } };
   // 先に保存する(3秒後に届く NUKE_MORE が、Discord API を待っている間に来ても足せるように)
   // 同じ事件が2回届いたら(Gateway の送り直し)、2回目は何もしない
   if (!(await createIncident(env, { id: inc.id, guildId: gid, executor: inc.executor, kind: inc.kind, info: inc.info, createdAt: inc.created_at }))) return;
-  await addActions(env, inc.id, gid, ev.actions);
+  await addActions(env, inc.id, gid, ev.actions, 0);
 
   const [guild, member, me] = await Promise.all([
     getJson(env, `/guilds/${gid}`),
     getJson(env, `/guilds/${gid}/members/${ev.executor}`),
     getJson(env, `/guilds/${gid}/members/${env.DISCORD_APP_ID}`),
   ]);
-  // オーナー・信頼するユーザーは Gateway が数えないが、設定を変えた直後のずれに備えてここでも除く
-  if (guild?.owner_id === ev.executor || cfg.trusted.includes(ev.executor)) return deleteIncident(env, inc.id);
+  // オーナーも同じ(オーナーかどうかはサーバー情報を取るまで分からない)
+  if (guild?.owner_id === ev.executor) return deleteIncident(env, inc.id);
   const pos = new Map((guild?.roles ?? []).map((r) => [r.id, r.position]));
   const top = (ids) => Math.max(0, ...(ids ?? []).map((id) => pos.get(id) ?? 0));
   const botTop = top(me?.roles);
   const above = (member?.roles ?? []).filter((id) => (pos.get(id) ?? 0) >= botTop).sort((a, b) => pos.get(b) - pos.get(a));
   inc.info = { ...inc.info, bot: !!member?.user?.bot, above: guild && me ? above.slice(0, 5) : [], owner: guild?.owner_id ?? null };
-  await act(env, inc, cfg, { guild, member, me, actions: ev.actions });
+  const changed = await act(env, inc, cfg, { guild, member, me, actions: ev.actions });
   await setInfo(env, inc.id, inc.info);
   const embed = incidentEmbed(inc, await listActions(env, inc.id));
 
@@ -230,15 +236,21 @@ export async function handleNuke(ev, env) {
   if ((cfg.ownerDm || inc.info.q?.state === "partial") && guild?.owner_id) {
     await dmOwner(env, guild.owner_id, guild.name, embed).catch((e) => console.warn(`antinuke: オーナーへの DM: ${e.message}`));
   }
+  // ログと DM を先に出す(Gateway への取り直しの依頼は、Render を往復するので時間がかかる)
+  if (changed) await pokeGateway(env);
 }
 
 export async function handleNukeMore(ev, env) {
   if (!KEY_RE.test(ev.key ?? "")) return;
   const inc = await getIncident(env, ev.key);
   if (!inc || inc.guild_id !== ev.guild_id || inc.executor !== ev.executor) return;
-  if (!(await addActions(env, inc.id, inc.guild_id, ev.actions))) return;
+  const added = await addActions(env, inc.id, inc.guild_id, ev.actions);
+  const unq = (ev.actions ?? []).some((a) => a.kinds?.includes(UNQ));
+  // 上限で保存しなかった分も、隔離の解除なら対処する
+  if (!added && !unq) return;
   // 隔離の解除が含まれていたら対処する(ログだけの事件でも、この人を隔離する)
-  if ((ev.actions ?? []).some((a) => a.kinds?.includes(UNQ))) {
+  let changed = false;
+  if (unq) {
     const cfg = await loadAn(env, inc.guild_id);
     if (cfg.enabled) {
       const [guild, member, me] = await Promise.all([
@@ -246,16 +258,18 @@ export async function handleNukeMore(ev, env) {
         getJson(env, `/guilds/${inc.guild_id}/members/${inc.executor}`),
         getJson(env, `/guilds/${inc.guild_id}/members/${env.DISCORD_APP_ID}`),
       ]);
-      await act(env, inc, cfg, { guild, member, me, actions: ev.actions, executorUnq: true });
+      changed = await act(env, inc, cfg, { guild, member, me, actions: ev.actions, executorUnq: true });
       await setInfo(env, inc.id, inc.info);
     }
   }
   await refreshLog(env, inc);
+  if (changed) await pokeGateway(env);
 }
 
-export async function refreshLog(env, inc) {
+// actions: 読み込み済みの操作の一覧(なければ D1 から読む)
+export async function refreshLog(env, inc, actions = null) {
   if (!inc.log_channel || !inc.log_message) return null;
-  const embed = incidentEmbed(inc, await listActions(env, inc.id));
+  const embed = incidentEmbed(inc, actions ?? (await listActions(env, inc.id)));
   return dc(env, `/channels/${inc.log_channel}/messages/${inc.log_message}`, {
     method: "PATCH",
     body: JSON.stringify({ embeds: [embed], components: incidentButtons(inc), allowed_mentions: { parse: [] } }),
@@ -268,21 +282,29 @@ export async function restoreStep(env, id, budget) {
   const inc = await acquireRestore(env, id);
   if (!inc) return false;
   let done = false;
+  let actions = null;
   try {
     // 1週間たっても終わらない(権限がなく毎回失敗する)ものは、残りを失敗として終える
     if (Date.now() - inc.created_at > 7 * 86_400_000) {
-      for (const a of await listActions(env, id)) if (!a.restore || a.restore.startsWith("wip:")) await setActionState(env, a.id, "fail:期限切れ(1週間)で中止しました");
+      actions = await listActions(env, id);
+      for (const a of actions) {
+        if (a.restore && !a.restore.startsWith("wip:")) continue;
+        a.restore = "fail:期限切れ(1週間)で中止しました";
+        await setActionState(env, a.id, a.restore);
+      }
       done = true;
     } else {
       const r = await runRestore(env, inc, budget, { listActions, setActionState, saveMap: saveRestoreMap, quarantined: quarantinedSet });
       done = r.done;
+      actions = r.actions ?? null;
     }
   } finally {
     await releaseRestore(env, id, done);
   }
+  // 事件はボタン(確認済み・隔離の解除)で変わることがあるので読み直す。操作の一覧は runRestore が最後に読んだものを使う
   const now = await getIncident(env, id);
   budget.left--;
-  await refreshLog(env, now);
+  await refreshLog(env, now, actions);
   return done;
 }
 
@@ -334,8 +356,7 @@ export async function handleButton(i, env, ctx) {
 
   if (op === "ok") {
     inc.info.closed = uid;
-    await setInfo(env, inc.id, inc.info);
-    await setStatus(env, inc.id, "closed");
+    await setInfoStatus(env, inc.id, inc.info, "closed");
     return json({ type: 7, data: await view() });
   }
   if (op === "rel") {
@@ -345,14 +366,15 @@ export async function handleButton(i, env, ctx) {
       (async () => {
         const [member, me] = await Promise.all([getJson(env, `/guilds/${gid}/members/${inc.executor}`), getJson(env, `/guilds/${gid}/members/${env.DISCORD_APP_ID}`)]);
         const text = await release(env, { gid, uid: inc.executor, guild, member, me, cfg, who: i.member?.user?.username ?? uid });
-        if (!text.startsWith("⚠️")) {
+        const ok = !text.startsWith("⚠️");
+        if (ok) {
           inc.info.released = { by: uid, text };
-          await setInfo(env, inc.id, inc.info);
-          await setStatus(env, inc.id, "released");
+          await setInfoStatus(env, inc.id, inc.info, "released");
         }
         const body = await view();
-        if (text.startsWith("⚠️")) body.embeds.push({ description: text, color: 0xed4245 });
+        if (!ok) body.embeds.push({ description: text, color: 0xed4245 });
         await editOriginal(i, body);
+        if (ok) await pokeGateway(env); // 隔離中の人の一覧が変わった
       })().catch((e) => console.error(e))
     );
     return json({ type: 6 });
