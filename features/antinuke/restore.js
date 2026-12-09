@@ -82,8 +82,9 @@ function contextOf(actions) {
   return { created, deletedChannels, deletedRoles, roleOld };
 }
 
-// 1回分を進める。{ done: 終わったか, stopped: 429 などで止めたか } を返す
-// io: { listActions, setActionState, saveMap } / budget.left: 使える Discord API の回数
+// 1回分を進める。{ done: 終わったか, stopped: 429 などで止めたか, actions: 最後に読み直した操作の一覧(ログの書き換えに使う) } を返す
+// io: { listActions, setActionState, saveMap, quarantined } / budget.left: 使える Discord API の回数
+// 操作の一覧は最初と最後の2回だけ読む(途中で変えるのはこの処理だけ。restore_lease で同時に1か所)。最後に読み直すのは、NUKE_MORE で足された操作を拾うため
 export async function runRestore(env, inc, budget, io, who = "") {
   const gid = inc.guild_id;
   const map = { r: {}, c: {}, pos: false, ...(inc.restore_map ? JSON.parse(inc.restore_map) : {}) };
@@ -105,11 +106,23 @@ export async function runRestore(env, inc, budget, io, who = "") {
   const roleExists = (id) => roleById.has(id) || Object.values(map.r).includes(id);
 
   const quarantined = await io.quarantined(env, gid);
-  let actions = await io.listActions(env, inc.id);
+  const actions = await io.listActions(env, inc.id);
   const ctx = contextOf(actions);
+  const setState = async (a, state) => {
+    a.restore = state;
+    await io.setActionState(env, a.id, state);
+  };
+  // restore_map は変わったときだけ書く(ロール・チャンネルを作り直したら、二重に作らないようすぐ書く)
+  let saved = JSON.stringify(map);
+  const saveMap = async () => {
+    const now = JSON.stringify(map);
+    if (now === saved) return;
+    await io.saveMap(env, inc.id, map);
+    saved = now;
+  };
   // 戻せない種類は先に印を付ける
   for (const a of actions) {
-    if (!a.restore && phaseOf(a, ctx) === null) await io.setActionState(env, a.id, `skip:${unrestorable(a)}`);
+    if (!a.restore && phaseOf(a, ctx) === null) await setState(a, `skip:${unrestorable(a)}`);
   }
 
   // 作り直したロールの位置(1回で全部)。ロールを作り終えてから、チャンネルの前に
@@ -128,7 +141,6 @@ export async function runRestore(env, inc, budget, io, who = "") {
   // ロールを作り直したあと、同じ回のうちに上書きの付け直し(phase 4)まで進めるため、数回まわす
   let stopped = false;
   for (let pass = 0; pass < 3 && !stopped && budget.left > RESERVE; pass++) {
-    actions = await io.listActions(env, inc.id);
     const pending = actions
       .filter((a) => (!a.restore || a.restore.startsWith("wip:")) && phaseOf(a, ctx) !== null)
       .map((a) => ({ a, phase: phaseOf(a, ctx) }))
@@ -144,8 +156,8 @@ export async function runRestore(env, inc, budget, io, who = "") {
       }
       if (budget.left <= RESERVE) break;
       const res = await restoreOne(a, { gid, guild, map, ctx, call, roleId, roleExists, botTop, botPerms, budget, roleById, quarantined });
-      if (res.state) await io.setActionState(env, a.id, res.state);
-      await io.saveMap(env, inc.id, map);
+      if (res.state) await setState(a, res.state);
+      await saveMap();
       if (res.stop) {
         stopped = true;
         break;
@@ -153,9 +165,10 @@ export async function runRestore(env, inc, budget, io, who = "") {
     }
   }
   if (!stopped && !map.pos && budget.left > RESERVE) await placeRoles();
-  await io.saveMap(env, inc.id, map);
-  const left = (await io.listActions(env, inc.id)).filter((a) => !a.restore || a.restore.startsWith("wip:"));
-  return { done: left.length === 0 && map.pos, stopped };
+  await saveMap();
+  const latest = await io.listActions(env, inc.id);
+  const left = latest.filter((a) => !a.restore || a.restore.startsWith("wip:"));
+  return { done: left.length === 0 && map.pos, stopped, actions: latest };
 }
 
 // 操作1件を戻す。{ state, stop } を返す(stop: 429 などで、この回はやめる。state がなければ次の回にやり直す)
@@ -282,22 +295,30 @@ async function restoreOne(a, x) {
 
     // ---- 6: メンバー ----
     case A.MEMBER_ROLE_UPDATE: {
+      // いまのロールを読んで、まとめて1回で書き換える(ロールの数に関係なく Discord API は2回)
       const add = (changeOf(a, "$add")?.new_value ?? []).map((r) => r.id);
       const rem = x.quarantined?.has(t) ? [] : (changeOf(a, "$remove")?.new_value ?? []).map((r) => roleId(r.id)).filter(roleExists);
-      if (x.budget.left <= RESERVE + add.length + rem.length) return { stop: true };
-      let failed = 0;
-      for (const rid of add) {
-        const r = await call(`/guilds/${gid}/members/${t}/roles/${rid}`, { method: "DELETE" });
-        if (STOP(r)) return { stop: true };
-        if (!r.ok && r.status !== 404) failed++;
+      if (!add.length && !rem.length) return { state: "skip:戻せる変更がありません" };
+      if (x.budget.left <= RESERVE + 2) return { stop: true };
+      const mr = await call(`/guilds/${gid}/members/${t}`);
+      if (mr.status === 404) return { state: "skip:サーバーにいません" };
+      if (!mr.ok) return fail(mr, `<@${t}> を読めませんでした`);
+      const cur = (await mr.json()).roles ?? [];
+      // bot が付け外しできるロール(作り直したロール、または bot より下の管理ロール以外)
+      const made = new Set(Object.values(map.r));
+      const can = (id) => made.has(id) || (x.roleById.has(id) && !x.roleById.get(id).managed && x.roleById.get(id).position < x.botTop);
+      const drop = add.filter((id) => cur.includes(id));
+      const back = rem.filter((id) => !cur.includes(id));
+      const cannot = [...drop, ...back].filter((id) => !can(id)).length;
+      const dropOk = drop.filter(can);
+      const backOk = back.filter(can);
+      if (dropOk.length || backOk.length) {
+        const r = await call(`/guilds/${gid}/members/${t}`, { method: "PATCH", body: JSON.stringify({ roles: [...cur.filter((id) => !dropOk.includes(id)), ...backOk] }) });
+        if (r.status === 404) return { state: "skip:サーバーにいません" };
+        if (!r.ok) return fail(r, `<@${t}> のロールを戻せませんでした`);
       }
-      for (const rid of rem) {
-        const r = await call(`/guilds/${gid}/members/${t}/roles/${rid}`, { method: "PUT" });
-        if (STOP(r)) return { stop: true };
-        if (!r.ok && r.status !== 404) failed++;
-      }
-      const text = `<@${t}> のロールを戻しました(外す ${add.length} / 付け直す ${rem.length})`;
-      return failed ? { state: `fail:${text}。${failed}件は失敗しました` } : { state: `done:${text}` };
+      const text = `<@${t}> のロールを戻しました(外す ${dropOk.length} / 付け直す ${backOk.length})`;
+      return cannot ? { state: `fail:${text}。${cannot}件は bot より上・bot のロールのため戻せません` } : { state: `done:${text}` };
     }
     case A.MEMBER_UPDATE: {
       const body = {};

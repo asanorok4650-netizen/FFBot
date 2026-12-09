@@ -2,11 +2,12 @@
 // 監査ログのイベント(GUILD_AUDIT_LOG_ENTRY_CREATE)を、オンのサーバーについて「操作した人 × 種類」ごとに数える(メモリだけ)
 //   しきい値を超えた・すぐ事件にする操作(一括削除)→ NUKE(それまでの操作の一覧と、消されたものの写しを付ける)
 //   事件のあと60秒(操作が続けば延長)は、その人のすべての操作を3秒ごとにまとめて NUKE_MORE で送る(巻き戻しに使う)
+//   Worker が保存するのは1件の事件で MAX_ACTIONS 件までなので、それを超えた分は送らない(延長だけ続ける)
 // 数えないもの: FFBot 自身の操作(隔離・解除も)、信頼するユーザー(設定)、オーナー
 // 隔離中の人へのロールの付与などの「隔離の解除」は、件数に関係なくすぐ NUKE にする(種類 unq)
 // 消されたチャンネル・ロールの中身は、削除イベントの時点で写しを取り(remember)、監査ログの件と target_id で結びつける
 // ふつうの管理操作では Worker に何も送らない(無料枠を使わない)。再起動で数えた件数は0に戻る
-import { kindsOf, slim, DEFAULT_WINDOW, UNQ } from "../features/antinuke/rules.js";
+import { kindsOf, slim, DEFAULT_WINDOW, UNQ, MAX_ACTIONS } from "../features/antinuke/rules.js";
 
 const SNAP_MS = 60_000; // 写しを持っておく時間(監査ログの件はふつう数秒以内に届く)
 const INCIDENT_MS = 60_000; // 事件のあと、続きの操作を送る時間(操作のたびに延長)
@@ -17,7 +18,7 @@ const FLUSH_MS = 3_000;
 // サーバーの設定の q: 隔離中の人、qr: 隔離ロール(隔離を勝手に解く操作は、件数に関係なくすぐ事件にする)
 export function createAntinuke({ send, guilds, ownerOf = () => null, rolePerms = () => null, selfId = () => null, botRoleOf = () => null, now = Date.now, setTimer = setTimeout }) {
   const snaps = new Map(); // "<サーバー>:<対象>" → { snap, exp }
-  const users = new Map(); // "<サーバー>:<人>" → { acts: [操作], incident: { key, until, buf, timer } | null }
+  const users = new Map(); // "<サーバー>:<人>" → { acts: [操作], incident: { key, until, buf, timer, sent(送った・送る予定の操作の数) } | null }
 
   // 消される直前の中身を覚えておく(削除イベントの時点で呼ぶ)
   function remember(gid, id, snap) {
@@ -50,6 +51,9 @@ export function createAntinuke({ send, guilds, ownerOf = () => null, rolePerms =
 
     if (active) {
       st.incident.until = t + INCIDENT_MS;
+      // 上限を超えた分は Worker が保存しないので送らない(隔離の解除は、対処のために送る)
+      if (st.incident.sent >= MAX_ACTIONS && !a.kinds.includes(UNQ)) return;
+      st.incident.sent++;
       st.incident.buf.push(a);
       if (!st.incident.timer) st.incident.timer = setTimer(() => flush(gid, uid, st), FLUSH_MS);
       return;
@@ -59,9 +63,9 @@ export function createAntinuke({ send, guilds, ownerOf = () => null, rolePerms =
     const count = (kind) => st.acts.filter((x) => x.kinds.includes(kind)).length;
     const hit = kinds.find((x) => x.instant || count(x.kind) >= g.k[x.kind]);
     if (!hit) return;
-    const incident = { key: `${gid}-${uid}-${t}`, until: t + INCIDENT_MS, buf: [], timer: null };
     const n = count(hit.kind);
     const actions = st.acts;
+    const incident = { key: `${gid}-${uid}-${t}`, until: t + INCIDENT_MS, buf: [], timer: null, sent: actions.length };
     st.incident = incident;
     st.acts = [];
     const ok = await send({ type: "NUKE", key: incident.key, guild_id: gid, executor: uid, kind: hit.kind, count: n, actions });

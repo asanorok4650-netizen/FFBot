@@ -100,9 +100,13 @@ function grams(s) {
   return g;
 }
 export function similarity(a, b) {
+  return similarityTo(a, null, b);
+}
+// xa: a の grams(a)(何度も比べるときに、1回だけ作って渡す。null なら作る)
+function similarityTo(a, xa, b) {
   if (a === b) return 1;
   if (a.length < 8 || b.length < 8) return 0;
-  const x = grams(a);
+  const x = xa ?? grams(a);
   const y = grams(b);
   let both = 0;
   for (const t of x) if (y.has(t)) both++;
@@ -123,10 +127,18 @@ export function scoreMessage(msg, prev, P, now, opt = {}) {
     if (v > 0) add[k] = (add[k] ?? 0) + v;
   };
   const raw = String(msg.content ?? "");
-  const text = normalize(raw).slice(0, TEXT_MAX);
+  const low = normalize(raw); // 正規化は1回だけ(毎メッセージなので)
+  const text = low.slice(0, TEXT_MAX);
   put("post", P.post);
   if (prev?.last && now - prev.last < P.burstSec * 1000) put("burst", P.burst);
-  if (text && (prev?.recent ?? []).some((r) => now - r.at < SIMILAR_WINDOW_MS && similarity(text, r.t) >= 0.8)) put("similar", P.similar);
+  if (text) {
+    let xa = null; // 自分の本文の3文字ずつの組(比べる相手があるときだけ、1回作る)
+    const near = (r) => {
+      if (r.t !== text && text.length >= 8 && r.t.length >= 8) xa ??= grams(text);
+      return similarityTo(text, xa, r.t) >= 0.8;
+    };
+    if ((prev?.recent ?? []).some((r) => now - r.at < SIMILAR_WINDOW_MS && near(r))) put("similar", P.similar);
+  }
   put("mention", ((msg.mentions ?? 0) + (msg.roleMentions ?? 0)) * P.mention);
   if (msg.everyone || /@(?:everyone|here)\b/.test(raw)) put("everyone", P.everyone);
   const emojis = (raw.match(CUSTOM_EMOJI_RE)?.length ?? 0) + (raw.replace(CUSTOM_EMOJI_RE, "").match(UNICODE_EMOJI_RE)?.length ?? 0);
@@ -136,7 +148,6 @@ export function scoreMessage(msg, prev, P, now, opt = {}) {
   const codes = inviteCodes(raw).filter((c) => !opt.ownInvites?.has(c));
   if (codes.length) put("invite", P.invite);
   if (isDanger(text, urls)) put("danger", P.danger);
-  const low = normalize(raw);
   if ((opt.blacklist ?? []).some((w) => w && low.includes(w))) put("blacklist", P.blacklist);
   if (raw.length > 1000 || (raw.match(/\n/g)?.length ?? 0) > 20) put("long", P.long);
   return { add, text };

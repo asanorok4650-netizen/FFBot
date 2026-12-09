@@ -40,6 +40,8 @@ export const KINDS = {
   guild: { label: "サーバー設定の変更", count: 1 },
 };
 export const DEFAULT_WINDOW = 60; // 秒
+// 1件の事件で保存する操作の上限(D1 の書き込みを抑える)。Gateway もこれを超えたら NUKE_MORE を送らない
+export const MAX_ACTIONS = 300;
 // 隔離を勝手に解く操作(件数に関係なく、すぐ事件にする。設定でオフにできない)
 export const UNQ = "unq";
 export const LABELS = { ...Object.fromEntries(Object.entries(KINDS).map(([k, d]) => [k, d.label])), [UNQ]: "隔離の解除" };

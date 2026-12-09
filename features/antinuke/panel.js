@@ -51,8 +51,9 @@ export async function antinukeSummary(env, gid, once = direct) {
   return { ready: true, text: `✅ オン — 監視 ${on}種類 / ${cfg.window}秒 / 信頼するユーザー ${cfg.trusted.length}人` };
 }
 
-export async function antinukePanel(env, gid, note = "", { user, g } = {}) {
-  const [cfg, gl] = await Promise.all([loadAn(env, gid), g ?? loadGuild(env, gid)]);
+// cfg / g: 読み込み済みなら渡す(保存した直後に KV を読み直さない)
+export async function antinukePanel(env, gid, note = "", { user, g, cfg: c } = {}) {
+  const [cfg, gl] = await Promise.all([c ?? loadAn(env, gid), g ?? loadGuild(env, gid)]);
   if (gl.error) return { content: `⚠️ サーバー情報を取得できませんでした(${gl.error})。`, embeds: [], components: [{ type: 1, components: [button("sc:home", "← 一覧に戻る")] }] };
   const owner = gl.guild.owner_id;
 
@@ -145,8 +146,8 @@ export async function antinukePanel(env, gid, note = "", { user, g } = {}) {
 }
 
 // ---------- 隔離と通知 ----------
-export async function quarantinePanel(env, gid, note = "", { g } = {}) {
-  const [cfg, gl] = await Promise.all([loadAn(env, gid), g ?? loadGuild(env, gid)]);
+export async function quarantinePanel(env, gid, note = "", { g, cfg: c } = {}) {
+  const [cfg, gl] = await Promise.all([c ?? loadAn(env, gid), g ?? loadGuild(env, gid)]);
   const qr = cfg.qRoleId && gl.guild?.roles.find((r) => r.id === cfg.qRoleId);
   const lines = [
     "**隔離すると:** 外せるロール(bot より下のロール)をすべて外して隔離ロールを付け、人ならタイムアウト、bot ならその bot のロールの権限を0にします。外したロールは覚えておき、ログの「🔓 隔離を解く」で戻します。",
@@ -244,23 +245,27 @@ export async function handlePanel(i, env, ctx) {
   if (g.error) return reply(`⚠️ サーバー情報を取得できませんでした(${g.error})。`);
   if (!canEdit(cfg, g.guild.owner_id, uid)) return reply(NO_PERM);
   const isOwner = uid === g.guild.owner_id;
+  // Gateway への取り直しの依頼は Render を往復するので、応答のあとで(3秒以内に応答するため)
+  const save = async () => {
+    if (await saveAn(env, gid, cfg)) ctx.waitUntil(pokeGateway(env));
+  };
   const update = async (note) => {
-    if (await saveAn(env, gid, cfg)) await pokeGateway(env);
-    return json({ type: 7, data: await antinukePanel(env, gid, note, { user: uid, g }) });
+    await save();
+    return json({ type: 7, data: await antinukePanel(env, gid, note, { user: uid, g, cfg }) });
   };
   const updateQ = async (note) => {
-    if (await saveAn(env, gid, cfg)) await pokeGateway(env);
-    return json({ type: 7, data: await quarantinePanel(env, gid, note, { g }) });
+    await save();
+    return json({ type: 7, data: await quarantinePanel(env, gid, note, { g, cfg }) });
   };
   const who = i.member?.user?.username ?? uid;
 
-  if (id === "an_p:q") return json({ type: 7, data: await quarantinePanel(env, gid, "", { g }) });
-  if (id === "an_p:main") return json({ type: 7, data: await antinukePanel(env, gid, "", { user: uid, g }) });
+  if (id === "an_p:q") return json({ type: 7, data: await quarantinePanel(env, gid, "", { g, cfg }) });
+  if (id === "an_p:main") return json({ type: 7, data: await antinukePanel(env, gid, "", { user: uid, g, cfg }) });
   if (id === "an_p:qr") {
     const rid = i.data.values?.[0] ?? null;
     const r = rid && g.guild.roles.find((x) => x.id === rid);
-    if (r && (r.managed || rid === gid)) return json({ type: 7, data: await quarantinePanel(env, gid, "⚠️ そのロールは隔離ロールにできません(bot のロール・@everyone)。", { g }) });
-    if (r && BigInt(r.permissions) !== 0n) return json({ type: 7, data: await quarantinePanel(env, gid, "⚠️ 隔離ロールには、権限のないロールを選んでください(「✨ 隔離ロールを作る」で作れます)。", { g }) });
+    if (r && (r.managed || rid === gid)) return json({ type: 7, data: await quarantinePanel(env, gid, "⚠️ そのロールは隔離ロールにできません(bot のロール・@everyone)。", { g, cfg }) });
+    if (r && BigInt(r.permissions) !== 0n) return json({ type: 7, data: await quarantinePanel(env, gid, "⚠️ 隔離ロールには、権限のないロールを選んでください(「✨ 隔離ロールを作る」で作れます)。", { g, cfg }) });
     cfg.qRoleId = rid;
     return updateQ(rid ? `✅ 隔離ロールを <@&${rid}> にしました。「🔒 隔離ロールの制限を設定」も押してください。` : "隔離ロールを外しました(隔離ではロールを外すだけになります)。");
   }
@@ -294,14 +299,14 @@ export async function handlePanel(i, env, ctx) {
         } catch (e) {
           note = `⚠️ ${e.message}`;
         }
-        await editOriginal(i, await quarantinePanel(env, gid, note));
+        await editOriginal(i, await quarantinePanel(env, gid, note, { cfg }));
       })().catch((e) => console.error(e))
     );
     return json({ type: 6 });
   }
 
   if (id === "an_p:trust") {
-    if (!isOwner) return json({ type: 7, data: await antinukePanel(env, gid, "⚠️ 信頼するユーザーを変えられるのはオーナーだけです。", { user: uid, g }) });
+    if (!isOwner) return json({ type: 7, data: await antinukePanel(env, gid, "⚠️ 信頼するユーザーを変えられるのはオーナーだけです。", { user: uid, g, cfg }) });
     cfg.trusted = [...new Set(i.data.values ?? [])].filter((x) => x !== g.guild.owner_id).slice(0, MAX_TRUSTED);
     return update(`✅ 信頼するユーザーを ${cfg.trusted.length}人にしました。`);
   }
@@ -321,7 +326,7 @@ export async function handlePanel(i, env, ctx) {
   if (id === "an_p:m1" || id === "an_p:m2") return json(modal(id.slice(-1), cfg));
   if (id === "an_m:1" || id === "an_m:2") {
     const r = parseForm(id.slice(-1), i);
-    if (r.error) return json({ type: 7, data: await antinukePanel(env, gid, `⚠️ ${r.error}`, { user: uid, g }) });
+    if (r.error) return json({ type: 7, data: await antinukePanel(env, gid, `⚠️ ${r.error}`, { user: uid, g, cfg }) });
     for (const [k, v] of Object.entries(r.values)) {
       if (k === "window") cfg.window = v;
       else if (v === KINDS[k].count) delete cfg.counts[k];

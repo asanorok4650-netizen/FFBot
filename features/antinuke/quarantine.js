@@ -2,10 +2,10 @@
 // 隔離: 外せるロール(bot より下・bot の管理ロール以外)をすべて外して隔離ロールを付ける → 人ならタイムアウト / bot ならその bot のロールの権限を0にする
 //       外したロールと bot のロールの元の権限は D1(nuke_quarantine)に覚えておき、解除で戻す
 //       bot より上のロールを持つ人は隔離しきれない(外せるロールだけ外す)。オーナーは隔離できない
-// 隔離中の人の一覧は /internal/targets で Gateway に渡し、隔離を勝手に解く操作を見張る(変えたら pokeGateway)
+// 隔離中の人の一覧は /internal/targets で Gateway に渡し、隔離を勝手に解く操作を見張る
+// 変えたら呼び出し側(core.js)が、ログを出したあとで1回だけ pokeGateway する(Render を往復するので、隔離のたびには呼ばない)
 // Discord API は、隔離1人で多くて3回(ロール / タイムアウト / bot のロールの権限)、解除で多くて2回
 import { dc } from "../../lib/discord.js";
-import { pokeGateway } from "../../lib/gateway.js";
 import { applyAppealRole } from "../warn/appeal.js";
 import { saveAn, timeoutLabel } from "./config.js";
 import { A, UNQ } from "./rules.js";
@@ -62,7 +62,6 @@ export async function quarantine(env, { gid, uid, guild, member, me, cfg, incide
   }
 
   await saveQuarantine(env, { guildId: gid, userId: uid, incidentId, roles: removed, botRole });
-  await pokeGateway(env);
 
   const did = [
     removed.length ? `ロール ${removed.length}個を外す` : "",
@@ -104,7 +103,6 @@ export async function release(env, { gid, uid, guild, member, me, cfg, who }) {
     out.push(r.ok ? `bot のロール <@&${row.bot_role.id}> の権限を戻しました。` : `⚠️ bot のロール <@&${row.bot_role.id}> の権限を戻せませんでした(${r.status})。`);
   }
   await deleteQuarantine(env, gid, uid);
-  await pokeGateway(env);
   return out.join("\n");
 }
 
@@ -124,7 +122,7 @@ export async function fixUnquarantine(env, { gid, actions, guild, me, cfg, incid
       out.push(r.ok ? `隔離ロール <@&${a.target}> の権限を0に戻しました。` : `⚠️ 隔離ロールの権限を戻せませんでした(${r.status})。`);
     } else if (a.target === cfg.qRoleId && a.type === A.ROLE_DELETE) {
       cfg.qRoleId = null;
-      if (await saveAn(env, gid, cfg)) await pokeGateway(env);
+      await saveAn(env, gid, cfg);
       out.push("⚠️ 隔離ロールが消されました。Anti-Nuke のパネルで作り直してください。");
     } else if (a.type === A.ROLE_UPDATE) {
       out.push(`⚠️ FFBot のロール <@&${a.target}> の権限が減らされました。サーバー設定で戻してください。`);

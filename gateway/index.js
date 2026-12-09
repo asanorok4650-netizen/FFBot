@@ -213,7 +213,17 @@ client.on("raw", async (p) => {
 });
 
 // ---- 荒らし対策(/secure panel の荒らし対策 = Heat): 計算は gateway/heat.js(このメモリだけで行い、ラインを超えたときだけ Worker に送る) ----
-const heat = createHeat({ send, fetchInvite: (code) => client.fetchInvite(code), guilds: () => heatGuilds });
+// スタッフ(オーナー・管理者・「サーバーの管理」)か。Worker の lib/roles.js isStaff と同じ判定を、discord.js のキャッシュ(Guilds インテント)で行う
+const STAFF_BITS = (1n << 3n) | (1n << 5n);
+function isStaffCached(gid, uid, roleIds) {
+  const guild = client.guilds.cache.get(gid);
+  if (!guild) return false;
+  if (guild.ownerId === uid) return true;
+  let p = guild.roles.cache.get(gid)?.permissions.bitfield ?? 0n;
+  for (const id of roleIds) p |= guild.roles.cache.get(id)?.permissions.bitfield ?? 0n;
+  return (p & STAFF_BITS) !== 0n;
+}
+const heat = createHeat({ send, fetchInvite: (code) => client.fetchInvite(code), guilds: () => heatGuilds, isStaff: isStaffCached });
 client.on("raw", async (p) => {
   if (p.t === "MESSAGE_CREATE") await heat.onMessage(p.d);
 });
