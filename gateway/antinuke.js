@@ -2,18 +2,20 @@
 // 監査ログのイベント(GUILD_AUDIT_LOG_ENTRY_CREATE)を、オンのサーバーについて「操作した人 × 種類」ごとに数える(メモリだけ)
 //   しきい値を超えた・すぐ事件にする操作(一括削除)→ NUKE(それまでの操作の一覧と、消されたものの写しを付ける)
 //   事件のあと60秒(操作が続けば延長)は、その人のすべての操作を3秒ごとにまとめて NUKE_MORE で送る(巻き戻しに使う)
-// 数えないもの: FFBot 自身の操作、信頼するユーザー(設定)、オーナー
+// 数えないもの: FFBot 自身の操作(隔離・解除も)、信頼するユーザー(設定)、オーナー
+// 隔離中の人へのロールの付与などの「隔離の解除」は、件数に関係なくすぐ NUKE にする(種類 unq)
 // 消されたチャンネル・ロールの中身は、削除イベントの時点で写しを取り(remember)、監査ログの件と target_id で結びつける
 // ふつうの管理操作では Worker に何も送らない(無料枠を使わない)。再起動で数えた件数は0に戻る
-import { kindsOf, slim, DEFAULT_WINDOW } from "../features/antinuke/rules.js";
+import { kindsOf, slim, DEFAULT_WINDOW, UNQ } from "../features/antinuke/rules.js";
 
 const SNAP_MS = 60_000; // 写しを持っておく時間(監査ログの件はふつう数秒以内に届く)
 const INCIDENT_MS = 60_000; // 事件のあと、続きの操作を送る時間(操作のたびに延長)
 const FLUSH_MS = 3_000;
 
 // send(event) → Promise<boolean> / guilds() → { [サーバー]: { t: 信頼するユーザー, k: { 種類: 件数 }, w: 秒 } } か null
-// ownerOf(サーバー) → オーナーのID / rolePerms(サーバー, ロール) → 権限(文字列)か null / selfId() → FFBot のID
-export function createAntinuke({ send, guilds, ownerOf = () => null, rolePerms = () => null, selfId = () => null, now = Date.now, setTimer = setTimeout }) {
+// ownerOf(サーバー) → オーナーのID / rolePerms(サーバー, ロール) → 権限(文字列)か null / selfId() → FFBot のID / botRoleOf(サーバー) → FFBot のロールのID
+// サーバーの設定の q: 隔離中の人、qr: 隔離ロール(隔離を勝手に解く操作は、件数に関係なくすぐ事件にする)
+export function createAntinuke({ send, guilds, ownerOf = () => null, rolePerms = () => null, selfId = () => null, botRoleOf = () => null, now = Date.now, setTimer = setTimeout }) {
   const snaps = new Map(); // "<サーバー>:<対象>" → { snap, exp }
   const users = new Map(); // "<サーバー>:<人>" → { acts: [操作], incident: { key, until, buf, timer } | null }
 
@@ -39,7 +41,7 @@ export function createAntinuke({ send, guilds, ownerOf = () => null, rolePerms =
     const t = now();
     const k = `${gid}:${uid}`;
     const st = users.get(k) ?? { acts: [], incident: null };
-    const kinds = kindsOf(e, (rid) => rolePerms(gid, rid)).filter((x) => (g.k?.[x.kind] ?? 0) > 0);
+    const kinds = kindsOf(e, (rid) => rolePerms(gid, rid), { users: g.q ?? [], role: g.qr ?? null, botRole: botRoleOf(gid) }).filter((x) => x.kind === UNQ || (g.k?.[x.kind] ?? 0) > 0);
     const active = st.incident && t < st.incident.until;
     // 事件中でなければ、監視する種類だけ。事件中は巻き戻しのため、その人のすべての操作を送る
     if (!kinds.length && !active) return;

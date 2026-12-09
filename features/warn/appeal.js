@@ -357,7 +357,8 @@ export async function coverage(env, gid, rid) {
 
 // 制限していないチャンネルに、申し立て中ロールの拒否を足す(ほかの権限の上書きはそのまま)。1回で limit 件まで
 // 戻り値: { done, failed: [status], rest } か { error }
-export async function applyAppealRole(env, gid, rid, who, limit = 40) {
+// reason: 監査ログの理由(Anti-Nuke の隔離ロールでも使う)
+export async function applyAppealRole(env, gid, rid, who, limit = 40, reason = `/secure panel(警告): 申し立て中ロールの制限 (${who})`) {
   const r = await dc(env, `/guilds/${gid}/channels`);
   if (!r.ok) return { error: r.status };
   const todo = (await r.json()).filter((c) => isTarget(c) && !covered(c, rid));
@@ -367,7 +368,7 @@ export async function applyAppealRole(env, gid, rid, who, limit = 40) {
     const o = (c.permission_overwrites ?? []).find((x) => x.id === rid);
     const res = await dc(env, `/channels/${c.id}/permissions/${rid}`, {
       method: "PUT",
-      headers: audit(`/secure panel(警告): 申し立て中ロールの制限 (${who})`),
+      headers: audit(reason),
       body: JSON.stringify({ type: 0, allow: String(BigInt(o?.allow ?? 0) & ~APPEAL_DENY), deny: String(BigInt(o?.deny ?? 0) | APPEAL_DENY) }),
     });
     if (res.ok) done++;

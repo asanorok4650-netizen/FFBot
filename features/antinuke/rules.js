@@ -40,6 +40,11 @@ export const KINDS = {
   guild: { label: "サーバー設定の変更", count: 1 },
 };
 export const DEFAULT_WINDOW = 60; // 秒
+// 隔離を勝手に解く操作(件数に関係なく、すぐ事件にする。設定でオフにできない)
+export const UNQ = "unq";
+export const LABELS = { ...Object.fromEntries(Object.entries(KINDS).map(([k, d]) => [k, d.label])), [UNQ]: "隔離の解除" };
+// 既定で隔離する種類(ほかはログだけ)
+export const DEFAULT_QKINDS = ["chDel", "chNew", "roleDel", "roleNew", "ban", "kick", "webhook"];
 
 // 危険な権限: 管理者・メンバーのキック・BAN・チャンネルの管理・サーバーの管理・@everyone へのメンション・ロールの管理・Webhook の管理
 const b = (n) => 1n << BigInt(n);
@@ -57,10 +62,12 @@ const gained = (oldV, newV) => (big(newV) & DANGER_BITS & ~big(oldV)) !== 0n;
 
 // 監査ログの1件 → 当てはまる種類 [{ kind, instant }](instant: 件数に関係なく、すぐ事件にする)
 // rolePerms(roleId) → 権限(文字列)か null: 人にロールを付けたとき、そのロールが危険かを調べるのに使う(Gateway のキャッシュ)
-export function kindsOf(e, rolePerms = () => null) {
+// q: { users: 隔離中の人, role: 隔離ロール, botRole: FFBot のロール } … 隔離を解く操作を見つけるのに使う
+export function kindsOf(e, rolePerms = () => null, q = {}) {
   const t = Number(e?.action_type);
   const out = [];
   const add = (kind, instant = false) => out.push({ kind, instant });
+  if (isUnquarantine(e, q)) add(UNQ, true);
   switch (t) {
     case A.CHANNEL_DELETE:
       add("chDel");
@@ -108,6 +115,26 @@ export function kindsOf(e, rolePerms = () => null) {
       break;
   }
   return out;
+}
+
+// 隔離を勝手に解く操作か: 隔離中の人にロールを付ける・隔離ロールを外す・タイムアウトを解く / 隔離ロールの権限を変える・消す / FFBot のロールの権限を減らす
+export function isUnquarantine(e, { users = [], role = null, botRole = null } = {}) {
+  const t = Number(e?.action_type);
+  const target = e?.target_id;
+  if (t === A.MEMBER_ROLE_UPDATE && users.includes(target)) {
+    if ((changeOf(e, "$add")?.new_value ?? []).length) return true;
+    if (role && (changeOf(e, "$remove")?.new_value ?? []).some((r) => r.id === role)) return true;
+  }
+  if (t === A.MEMBER_UPDATE && users.includes(target)) {
+    const c = changeOf(e, "communication_disabled_until");
+    if (c && !c.new_value) return true;
+  }
+  if (role && target === role && (t === A.ROLE_DELETE || (t === A.ROLE_UPDATE && changeOf(e, "permissions")))) return true;
+  if (botRole && target === botRole && t === A.ROLE_UPDATE) {
+    const p = changeOf(e, "permissions");
+    if (p && (big(p.old_value) & ~big(p.new_value)) !== 0n) return true;
+  }
+  return false;
 }
 
 // 監査ログの1件を、送る・保存する形に小さくする(変更は30件まで。2000文字を超える値は文字列にして切る)

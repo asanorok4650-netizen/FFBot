@@ -78,8 +78,18 @@ async function requirements(env, gid, once) {
       channels: wc.logChannelId ? [[wc.logChannelId, POST]] : [],
       roles: wc.appeal && wc.appealRoleId ? [wc.appealRoleId] : [],
     },
-    // Anti-Nuke: 監査ログのイベントを受け取るのに「監査ログを表示」が必要
-    ...(an.enabled ? [{ emoji: "🛡️", name: "Anti-Nuke", guild: VIEW_AUDIT_LOG, channels: an.logChannelId ? [[an.logChannelId, POST]] : [] }] : []),
+    // Anti-Nuke: 監査ログのイベントを受け取るのに「監査ログを表示」、隔離にロールの管理・タイムアウト
+    ...(an.enabled
+      ? [
+          {
+            emoji: "🛡️",
+            name: "Anti-Nuke",
+            guild: VIEW_AUDIT_LOG | (an.qkinds.length || an.qRoleId ? MANAGE_ROLES | (an.timeoutSec ? ACTION_BIT.timeout : 0n) : 0n),
+            channels: an.logChannelId ? [[an.logChannelId, POST]] : [],
+            roles: an.qRoleId ? [an.qRoleId] : [],
+          },
+        ]
+      : []),
   ];
 }
 
