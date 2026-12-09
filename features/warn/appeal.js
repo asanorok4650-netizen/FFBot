@@ -285,18 +285,56 @@ export async function handleAppeal(i, env, ctx) {
 }
 
 // ---------- 4. cron: 判断がないまま元のタイムアウトの終了時刻を過ぎたら、申し立て中ロールを外す ----------
+// 外せなかったとき(botの権限不足・ロールの位置など)は、毎分やり直さず ROLE_RETRY_MS おきに試す(role_retry_at)。最初に失敗したときだけログに出す
+const ROLE_RETRY_MS = 60 * 60_000;
+const ROLE_REASON = "/warn: 異議申し立て中の期間(元のタイムアウト)が終わったため";
+
 export async function scheduled(env, budget) {
   if (budget.left < 3) return;
+  const now = Date.now();
   let rows;
+  let retryCol = true;
   try {
-    ({ results: rows } = await env.DB.prepare("SELECT warning_id, guild_id, user_id, role_id FROM warn_appeals WHERE role_id IS NOT NULL AND timeout_until <= ? LIMIT 10").bind(Date.now()).all());
+    ({ results: rows } = await env.DB.prepare(
+      "SELECT warning_id, guild_id, user_id, role_id, role_retry_at FROM warn_appeals WHERE role_id IS NOT NULL AND timeout_until <= ?1 AND (role_retry_at IS NULL OR role_retry_at <= ?1) LIMIT 10"
+    )
+      .bind(now)
+      .all());
   } catch {
-    return; // マイグレーション未適用
+    // 009-warn-appeal-retry.sql が未適用なら、これまでどおり(失敗しても毎分やり直す)
+    retryCol = false;
+    try {
+      ({ results: rows } = await env.DB.prepare("SELECT warning_id, guild_id, user_id, role_id FROM warn_appeals WHERE role_id IS NOT NULL AND timeout_until <= ? LIMIT 10").bind(now).all());
+    } catch {
+      return; // 008-warn-appeal.sql も未適用
+    }
   }
   for (const a of rows) {
     if (budget.left < 2) break;
     budget.left--;
-    if (await removeRole(env, a.guild_id, a.user_id, a.role_id, `/warn: 異議申し立て中の期間(元のタイムアウト)が終わったため`)) await clearRole(env, a.warning_id);
+    const r = await dc(env, `/guilds/${a.guild_id}/members/${a.user_id}/roles/${a.role_id}`, { method: "DELETE", headers: audit(ROLE_REASON) });
+    // いない・外し済み(404)も外れたとみなす
+    if (r.ok || r.status === 404) {
+      await clearRole(env, a.warning_id);
+      continue;
+    }
+    if (!retryCol) continue;
+    await env.DB.prepare("UPDATE warn_appeals SET role_retry_at = ? WHERE warning_id = ?").bind(now + ROLE_RETRY_MS, a.warning_id).run();
+    if (a.role_retry_at != null || budget.left < 2) continue;
+    const logId = await logChannelOf(env, a.guild_id, await loadWc(env, a.guild_id));
+    if (!logId) continue;
+    budget.left--;
+    await send(env, logId, {
+      embeds: [
+        {
+          title: `⚠️ 申し立て中ロールを外せませんでした(警告 #${a.warning_id})`,
+          description: `<@${a.user_id}> から <@&${a.role_id}> を外せませんでした(${r.status})。botの「ロールの管理」権限と、<@&${a.role_id}> がbotのロールより下にあるか確認してください。1時間おきに試します(手動で外してもかまいません)。`,
+          color: 0xed4245,
+          timestamp: new Date().toISOString(),
+        },
+      ],
+      allowed_mentions: { parse: [] },
+    }).catch(() => {});
   }
 }
 

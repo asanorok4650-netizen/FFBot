@@ -69,6 +69,10 @@ export async function markRows(env, gid, updates) {
   await env.DB.batch(updates.map(([id, s]) => st.bind(s, gid, id)));
 }
 
+// 残りのチャンネルをまとめて from → to にする(チャンネル一覧が取れず、続けても進まないときに打ち切る)
+export const abortRows = (env, gid, from, to) =>
+  env.DB.prepare("UPDATE lockdown_channels SET state = ? WHERE guild_id = ? AND state = ?").bind(to, gid, from).run();
+
 // 残りがなければ完了にする(ロック → locked、解除 → idle)。完了にしたら true
 export async function finishIfDone(env, gid, status) {
   const rest = await env.DB.prepare("SELECT COUNT(*) AS n FROM lockdown_channels WHERE guild_id = ? AND state = ?")
