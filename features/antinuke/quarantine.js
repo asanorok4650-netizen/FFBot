@@ -54,6 +54,7 @@ export async function quarantine(env, { gid, uid, guild, member, me, cfg, incide
       else problems.push(`bot のロールの権限を0にできませんでした(${r.status})`);
     } else if (mr && !below(mr.id)) problems.push(`bot のロール <@&${mr.id}> が FFBot より上にあります`);
   } else if (cfg.timeoutSec > 0) {
+    // タイムアウトはロールを外したあとにする(管理者のロールを持ったままだとタイムアウトできないため)
     const until = new Date(Date.now() + cfg.timeoutSec * 1000).toISOString();
     const r = await dc(env, `/guilds/${gid}/members/${uid}`, { method: "PATCH", headers, body: JSON.stringify({ communication_disabled_until: until }) });
     if (r.ok) timedOut = true;

@@ -286,6 +286,7 @@ export async function handleAppeal(i, env, ctx) {
 
 // ---------- 4. cron: 判断がないまま元のタイムアウトの終了時刻を過ぎたら、申し立て中ロールを外す ----------
 // 外せなかったとき(botの権限不足・ロールの位置など)は、毎分やり直さず ROLE_RETRY_MS おきに試す(role_retry_at)。最初に失敗したときだけログに出す
+// やり直しのために timeout_until をずらしてはいけない(却下のときは timeout_until までタイムアウトし直すため)
 const ROLE_RETRY_MS = 60 * 60_000;
 const ROLE_REASON = "/warn: 異議申し立て中の期間(元のタイムアウト)が終わったため";
 
