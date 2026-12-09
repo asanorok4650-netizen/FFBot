@@ -17,7 +17,7 @@ Discord Gatewayに常時接続し、イベントをWorkerへ転送するだけ�
 - `DISCORD_TOKEN` … FFBotと同じBotトークン(**リポジトリには絶対に書かない**)
 - `WORKER_URL` … `https://<worker名>.<アカウント>.workers.dev`(末尾スラッシュなし)
 - `GATEWAY_SECRET` … 長いランダム文字列(Worker側と同じ値)
-- `ENABLE_MESSAGE_CONTENT` … `1`(②のbump検知から必要。Developer PortalでMessage Content Intentを有効にしてから)
+- `ENABLE_MESSAGE_CONTENT` … `1`(②のbump検知から必要。`/secure panel` の荒らし対策で、本文を見る判定(同じ内容・広告・リンク・ブラックリスト)にも必要。Developer PortalでMessage Content Intentを有効にしてから。bot が100サーバーを超えると Discord の審査が必要)
 - `ENABLE_GUILD_MEMBERS` … `1`(`/secure panel` の認証で、参加時の未認証ロールに必要。Botグループで権限なしのbotもすぐ拾うときにも使う。Developer Portal の Bot → Privileged Gateway Intents で **Server Members Intent** を有効にしてから。有効にしないまま設定すると接続できない)
 
 ## Worker側の設定

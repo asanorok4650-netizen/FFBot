@@ -1,11 +1,13 @@
 // FFBot Gateway: Renderで常駐し、Discord Gatewayで受けたイベントをWorkerへ転送するだけのプロセス。
 // 判断・保存・メッセージ送信はすべてWorker(+D1)側。ここは「届ける」ことに専念する。
+// 例外は荒らし対策(Heat): 全メッセージを Worker に送ると無料枠を使い切るので、Heat の計算だけはここのメモリで行い、ラインを超えたときだけ送る
 //
 // 起動: node gateway/index.js (リポジトリのルートから)
 import http from "node:http";
 import { Client, GatewayIntentBits, Options } from "discord.js";
 import { BOARDS } from "../features/bump/boards.js"; // bump botのIDはWorker側と共通
 import { textOf } from "../lib/discord.js"; // 判定用テキスト(Worker側と同じ)
+import { createHeat } from "./heat.js"; // 荒らし対策(Heat)の計算(features/heat/score.js を Worker と共有)
 
 const {
   DISCORD_TOKEN,
@@ -88,8 +90,10 @@ let rrMessages = null; // Set<message_id>: リアクションロールを割り�
 let verifyGuilds = null; // Set<guild_id>: 参加時に未認証ロールを付けるサーバー(/secure panel の認証)
 let honeypotChannels = null; // Set<channel_id>: ハニーポットのチャンネル(/secure panel のハニーポット)
 let botgroupGuilds = null; // Set<guild_id>: botにBotロールを自動で付けるサーバー(/secure panel のBotグループ)
+let heatGuilds = null; // { [guild_id]: 判定用の設定 }: 荒らし対策(Heat)がオンのサーバー(/secure panel の荒らし対策)
 let lastRefresh = 0;
 let refreshing = null;
+let warnedContent = false;
 
 function refreshTargets() {
   if (refreshing) return refreshing;
@@ -106,6 +110,11 @@ function refreshTargets() {
         verifyGuilds = new Set(body.verify?.guildIds ?? []);
         honeypotChannels = new Set(body.honeypot?.channelIds ?? []);
         botgroupGuilds = new Set(body.botgroup?.guildIds ?? []);
+        heatGuilds = body.heat?.guilds ?? {};
+        if (Object.keys(heatGuilds).length && ENABLE_MESSAGE_CONTENT !== "1" && !warnedContent) {
+          warnedContent = true;
+          console.warn("荒らし対策(Heat)がオンのサーバーがありますが、ENABLE_MESSAGE_CONTENT=1 ではないため、本文を見る判定(同じ内容・広告・リンク・ブラックリスト)が働きません");
+        }
       } else console.error(`targets応答 ${res.status}`);
     } catch (e) {
       console.error("targets取得失敗:", e.message);
@@ -197,6 +206,12 @@ client.on("raw", async (p) => {
   // 投稿は数が多いので、一覧にないときに取り直しはしない(設定を変えると Worker が /refresh で取り直させる)
   if (!honeypotChannels.has(d.channel_id)) return;
   await send({ type: "HONEYPOT", guild_id: d.guild_id, channel_id: d.channel_id, message_id: d.id, author_id: d.author.id, roles: d.member?.roles ?? [] });
+});
+
+// ---- 荒らし対策(/secure panel の荒らし対策 = Heat): 計算は gateway/heat.js(このメモリだけで行い、ラインを超えたときだけ Worker に送る) ----
+const heat = createHeat({ send, fetchInvite: (code) => client.fetchInvite(code), guilds: () => heatGuilds });
+client.on("raw", async (p) => {
+  if (p.t === "MESSAGE_CREATE") await heat.onMessage(p.d);
 });
 
 // ---- Botグループ(/secure panel のBotグループ): botが入ったら BOT_JOIN として転送する ----
@@ -331,7 +346,16 @@ http
   .createServer(async (req, res) => {
     const u = new URL(req.url, "http://localhost");
     if (u.pathname === "/health") {
-      const body = { ok: true, ready: client.isReady(), uptimeSec: Math.round(process.uptime()), wsPing: client.ws.ping, issue: lastIssue, members: MEMBERS };
+      const body = {
+        ok: true,
+        ready: client.isReady(),
+        uptimeSec: Math.round(process.uptime()),
+        wsPing: client.ws.ping,
+        issue: lastIssue,
+        members: MEMBERS,
+        content: ENABLE_MESSAGE_CONTENT === "1",
+        heat: { guilds: Object.keys(heatGuilds ?? {}).length, users: heat.size() },
+      };
       if (u.searchParams.get("deep") === "1") body.worker = await pingWorker();
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
@@ -357,6 +381,7 @@ setInterval(refreshTargets, REFRESH_MS);
 setInterval(() => {
   const now = Date.now();
   for (const [id, exp] of forwarded) if (exp <= now) forwarded.delete(id);
+  heat.cleanup(now); // 荒らし対策: 発言がなくなった人・オフにしたサーバーの人を消す
 }, 5 * 60_000);
 
 // ---- 見張り: 接続できない状態が3分続いたら終了して、Renderに再起動してもらう ----
