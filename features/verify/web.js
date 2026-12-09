@@ -254,7 +254,7 @@ function renderPage(t, nonce) {
 <li>ブラウザの特徴(画面の大きさ・タイムゾーン・描画の特徴など)から作った値</li>
 <li>IPアドレスと、接続元のネットワーク(Tor・VPN かどうか)</li>
 </ul>
-<p class="note">これらはそのまま保存せず、このサーバー専用の値(ハッシュ)にしてから保存し、${RETENTION_DAYS}日で消します。ほかのサーバーの記録とは結びつきません。</p>
+<p class="note">これらはそのまま保存せず、このサーバー専用の値(ハッシュ)にしてから保存し、${RETENTION_DAYS}日で消します。ほかのサーバーの記録とは結びつきません。詳しくは <a href="/privacy" target="_blank" rel="noopener">プライバシーポリシー</a> をご覧ください。</p>
 <button id="go">同意して認証する</button>
 <p id="out" class="msg" hidden></p>`;
   return `<!DOCTYPE html>
@@ -262,7 +262,7 @@ function renderPage(t, nonce) {
 <style nonce="${nonce}">
 body{margin:0;font-family:system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;background:#313338;color:#dbdee1;display:flex;min-height:100vh;align-items:center;justify-content:center}
 main{background:#2b2d31;border-radius:12px;padding:28px;max-width:440px;margin:16px;line-height:1.7}
-h1{margin:0 0 12px;font-size:22px;color:#f2f3f5}ul{padding-left:20px}.note{font-size:13px;color:#b5bac1}
+h1{margin:0 0 12px;font-size:22px;color:#f2f3f5}ul{padding-left:20px}.note{font-size:13px;color:#b5bac1}a{color:#00a8fc}
 button{width:100%;padding:12px;border:0;border-radius:6px;background:#248046;color:#fff;font-size:16px;cursor:pointer}button:disabled{opacity:.6;cursor:default}
 .msg{padding:10px 12px;border-radius:6px;background:#383a40}.ok{border-left:4px solid #23a55a}.pending{border-left:4px solid #f0b232}.error,.blocked,.rejected{border-left:4px solid #f23f43}
 </style></head><body><main><h1>✅ 認証</h1>${body}</main>
