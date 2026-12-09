@@ -34,7 +34,7 @@ npx wrangler secret put GATEWAY_HEALTH_URL    # https://<renderのURL>/health
 デプロイのたびに Discord Gateway へ接続し直すので、Render の共有IPがレート制限(429)を受けていると、しばらく接続できず全機能が止まることがあります。
 影響を小さくするため、Gateway は GitHub Actions(`.github/workflows/deploy-gateway.yml`)で **毎日 午前3時ごろ(日本時間 2:47)** にまとめてデプロイします。
 
-- 前回のデプロイから Gateway に関係するファイル(`gateway/`、`features/bump/boards.js`、`lib/discord.js`)が変わったときだけデプロイする(変わっていなければ何もしない)
+- 前回のデプロイから Gateway に関係するファイル(`gateway/`、`features/bump/boards.js`、`lib/discord.js`。`gateway/` の `.md` は除く)が変わったときだけデプロイする(変わっていなければ何もしない)
 - どこまでデプロイしたかは、タグ `gateway-deployed` で覚える
 - GitHub の定期実行が遅れて **日本時間 2時〜6時の外** で動いたときは、昼間に接続し直さないようデプロイせず、翌日に回す(手動実行は時刻に関係なくデプロイする)
 - 急ぐとき(Gateway とWorkerを同時に変える修正など)は、Actions タブ → **Deploy Gateway (Render)** → Run workflow ですぐデプロイできる(`force` で変更がなくてもデプロイ)
