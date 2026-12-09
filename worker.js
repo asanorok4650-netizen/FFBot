@@ -2,6 +2,7 @@
 import { features } from "./features/index.js";
 import { verifySignature, json, reply } from "./lib/interactions.js";
 import { renderLanding } from "./lib/page.js";
+import { handleWeb } from "./features/verify/web.js";
 
 const byCommand = (name) => features.find((f) => f.command?.name === name || f.commands?.some((c) => c.name === name));
 const byCustomId = (id) => features.find((f) => f.prefix && id.startsWith(f.prefix));
@@ -64,6 +65,9 @@ export default {
       return new Response("ok");
     }
 
+    // 認証の Web認証のページ(/v/<token>。features/verify/web.js)
+    if (url.pathname.startsWith("/v/")) return handleWeb(req, env);
+
     // Discord Interactions Endpoint URL には https://<worker>/interactions を登録する
     if (req.method === "POST" && url.pathname === "/interactions") {
       const body = await req.text();
@@ -71,6 +75,7 @@ export default {
         return new Response("invalid request signature", { status: 401 });
       }
       const i = JSON.parse(body);
+      i.origin = url.origin; // このWorkerのURL(Web認証のリンクを作るため)
       if (i.type === 1) return json({ type: 1 }); // PING
       // 4 = オプションの入力候補(オートコンプリート)。失敗しても空の候補を返す(入力はそのまま続けられる)
       if (i.type === 4) {

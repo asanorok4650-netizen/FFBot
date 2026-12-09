@@ -33,7 +33,16 @@
   - おまかせ導入では、カテゴリ「🎫 チケット」と非公開のログチャンネル「ticket-log」を作る
 - **🔐 認証**
   - 認証後に付与するロール(最大5)と、未認証ロール(参加時に付与・認証時に解除)をメニューで選ぶ
-  - 方式: ボタンのみ / 計算問題(足し算・引き算)/ コード入力(6文字)。問題は5分で期限切れ
+  - 方式: ボタンのみ / 計算問題(足し算・引き算)/ コード入力(6文字)/ **Web認証(サブ垢対策)**。問題は5分で期限切れ
+  - **Web認証(サブ垢対策)**: ボタンを押すと、本人だけに見えるリンク(10分有効)が出て、ブラウザで「同意して認証する」を押すと認証される
+    - 確認するもの: ブラウザに保存するランダムな端末ID(localStorage と Cookie)、ブラウザのフィンガープリント(画面・タイムゾーン・描画の特徴など)、IPアドレスと接続元のネットワーク
+    - **生のIPなどは保存しない**。サーバーごとに別の値になるハッシュ(HMAC)にしてから保存し、180日で消す。別のサーバーの記録とは結びつかない
+    - すでに認証した別のアカウントと **端末IDが一致**、または **フィンガープリントとIPの両方が一致** したら、サブ垢の疑いとして認証を保留する。セキュリティログに一致したアカウントと ✅承認 / ❌拒否 ボタンが出る(「サーバーの管理」を持つ人が押せる。拒否してもロールを付けないだけで、処分はしない)
+    - IPだけ・フィンガープリントだけの一致は、学校・家族・同じ機種の端末などでよく起きるので、認証は通してログに参考として出す
+    - Tor(Cloudflare が判定)と VPN・データセンター(ASN の一覧による推測)からのアクセスは、「⚙️ 認証の条件」で サーバーごとに 拒否 / 認証してログに出す / 何もしない を選べる(既定は Tor 拒否、VPN ログ)
+    - VPN で IP を変えても、同じブラウザなら端末IDで見つけられる。ただし、別のブラウザ・別の端末を使い、さらに IP も変えられると見分けられない。シークレットモードでは端末IDが残らない(フィンガープリントとIPが両方同じなら見つけられる)
+    - 使うには、Worker のシークレット `VERIFY_HASH_KEY`、D1 のマイグレーション `010-verify-web.sql`、セキュリティログのチャンネルが必要
+    - IPアドレスを扱うので、botを公開するなら、何を・どう保存し・いつ消すかをプライバシーポリシーに書いておく(Discord の開発者ポリシー)
   - アカウント作成から指定日数未満の人は認証させない(0で制限なし)
   - 認証パネル(タイトル・説明・色・ボタン・画像)を編集して、一番下のメニューで送信(送り済みのチャンネルなら書き換え)。文面を変えると、送信済みのパネルも書き換わる
   - パネルを送ったチャンネル(認証チャンネル)は、権限を自動設定する: **誰も発言できない**。参加時に未認証ロールを付けるなら **未認証ロールの人だけが見られる**、付けないなら **認証済みの人からは見えない**。ロールの設定を変えると設定し直す
@@ -170,7 +179,7 @@ features/
   bump/                   /bump(入口 index.js、コマンド定義 command.js、編集パネル panel.js、検知・通知 notify.js、KV・D1 store.js、掲示板 boards.js)
   secure/                 /secure(入口 index.js、コマンド定義 command.js、共通設定・セキュリティログ store.js、botの権限チェック check.js)
   ticket/                 チケット(動作 index.js、設定 config.js、チケットの編集パネル panel.js、対応ロールの付け替え staff.js)
-  verify/                 認証(動作・参加時のロール index.js、設定 config.js、認証の編集パネル panel.js)
+  verify/                 認証(動作・参加時のロール index.js、認証の確認・ロールの付与 grant.js、Web認証のページ・判定 web.js、Web認証の記録 D1 store.js、VPN の ASN asn.js、設定 config.js、認証の編集パネル panel.js)
   permscan/               権限スキャン(高度な権限の一覧 config.js、権限スキャンのパネル panel.js)
   warn/                   /warn(入口・右クリック index.js、コマンド定義 command.js、設定・警告文 config.js、警告・取り消し core.js、異議申し立て appeal.js、D1 store.js、警告の編集パネル panel.js)
   botgroup/               Botグループ(参加時・cronの付与 index.js、botの検出・付与 core.js、設定 config.js、Botグループの編集パネル panel.js)
@@ -195,11 +204,12 @@ scripts/register-commands.mjs   各機能の command を集めて登録
 - `SUBREQUEST_BUDGET` 任意。1回のcronで使うサブリクエスト数の上限(無料枠は既定の35、有料プランなら900など)
 - `POLL_EVERY_MIN` 任意。cronでチャンネルのメッセージを取得してbumpを探す間隔(分、既定10)。Gatewayの取りこぼし対策の予備なので、Gatewayを使わない場合は 1 にする
 - `GATEWAY_SECRET` (シークレット) / `GATEWAY_HEALTH_URL` Gateway(Render)を使うときに設定(gateway/README.md)
+- `VERIFY_HASH_KEY` (シークレット) 認証の Web認証を使うときに設定。長いランダムな文字列(`npx wrangler secret put VERIFY_HASH_KEY`)。変えると、それまでの記録と照合できなくなる
 
 ## デプロイ手順
 
 1. 上の環境変数を設定してデプロイ
-   - D1 は、新しく作るなら `wrangler d1 execute ffbot --remote --file=schema.sql`。作成済みなら `migrations/` の未適用のものを番号順に流す(例 `--file=migrations/009-warn-appeal-retry.sql`)
+   - D1 は、新しく作るなら `wrangler d1 execute ffbot --remote --file=schema.sql`。作成済みなら `migrations/` の未適用のものを番号順に流す(例 `--file=migrations/010-verify-web.sql`)
 2. Discord Developer Portal の Interactions Endpoint URL に `https://<worker>/interactions` を登録
 3. `DISCORD_TOKEN=... DISCORD_APP_ID=... npm run register` でコマンドを登録(コマンドを変えたときだけ)
 4. Worker のトップページ(`/`)にある招待リンクでサーバーに追加して、`/bump panel` で通知チャンネルを選ぶ

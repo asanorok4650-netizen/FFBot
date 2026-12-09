@@ -14,14 +14,17 @@ export async function loadSecure(env, gid) {
 export const saveSecure = (env, gid, cfg) => env.KV.put(key(gid), JSON.stringify(cfg));
 
 // セキュリティログに埋め込みを1つ送る。未設定なら何もしない。失敗しても呼び出し元の処理は止めない
-// skipChannel … 同じチャンネルに別の記録を送り済みのときは送らない
-export async function secureLog(env, gid, embed, { skipChannel } = {}) {
+// skipChannel … 同じチャンネルに別の記録を送り済みのときは送らない / components … ボタンなど(認証の承認待ち)
+// 送れたら true(未設定・失敗は false)
+export async function secureLog(env, gid, embed, { skipChannel, components } = {}) {
   try {
     const { logChannelId } = await loadSecure(env, gid);
-    if (!logChannelId || logChannelId === skipChannel) return;
-    const r = await send(env, logChannelId, { embeds: [{ ...embed, timestamp: new Date().toISOString() }], allowed_mentions: { parse: [] } });
+    if (!logChannelId || logChannelId === skipChannel) return false;
+    const r = await send(env, logChannelId, { embeds: [{ ...embed, timestamp: new Date().toISOString() }], ...(components ? { components } : {}), allowed_mentions: { parse: [] } });
     if (!r.ok) console.warn(`secure: guild ${gid} のセキュリティログを送れませんでした (${r.status})`);
+    return r.ok;
   } catch (e) {
     console.error(`secure: guild ${gid}: ${e.message}`);
+    return false;
   }
 }
