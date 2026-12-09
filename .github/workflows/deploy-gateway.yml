@@ -1,6 +1,6 @@
 name: Deploy Gateway (Render)
 
-# Gateway(Render)を、毎日 午前3時(日本時間)にデプロイする。
+# Gateway(Render)を、毎日 午前3時ごろ(日本時間 2:47)にデプロイする。
 # デプロイのたびに Discord Gateway へ接続し直すので、レート制限(429)で止まっても影響の小さい時間にまとめる。
 # Worker(Cloudflare)は、これまでどおりマージごとの自動デプロイのまま(Discordに接続し直さないので429とは関係ない)。
 #
@@ -10,10 +10,12 @@ name: Deploy Gateway (Render)
 #
 # 前回のデプロイから Gateway に関係するファイル(下の PATHS)が変わっていなければ、何もしない(不要な接続し直しを増やさないため)。
 # どこまでデプロイしたかは、タグ gateway-deployed で覚える。
+# GitHub の定期実行は大きく遅れることがある(9時間遅れて昼にデプロイされたことがある)ので、定期実行が日本時間 2時〜6時の外で動いたときは
+# デプロイせず、翌日に回す(タグも更新しないので、翌日の実行でデプロイされる)。手動実行は時刻に関係なくデプロイする。
 # 急ぐときは Actions タブ → このワークフロー → Run workflow で、すぐデプロイできる(force で変更がなくてもデプロイ)。
 on:
   schedule:
-    - cron: "0 18 * * *" # 18:00 UTC = 午前3時(日本時間)。GitHub側の混雑で数分〜数十分遅れることがある
+    - cron: "47 17 * * *" # 17:47 UTC = 午前2時47分(日本時間)。混み合う毎時0分を避ける(GitHub側の混雑で遅れることがある)
   workflow_dispatch:
     inputs:
       force:
@@ -50,7 +52,12 @@ jobs:
             exit 1
           fi
           git fetch --tags --force
-          if [ "${{ inputs.force }}" = "true" ]; then
+          # 定期実行が遅れて、日本時間 2時〜6時の外で動いたら、昼間に接続し直さないようデプロイしない(翌日に回す)
+          HOUR=$(TZ=Asia/Tokyo date +%-H)
+          if [ "${{ github.event_name }}" = "schedule" ] && { [ "$HOUR" -lt 2 ] || [ "$HOUR" -ge 6 ]; }; then
+            echo "::warning::定期実行が遅れて日本時間 $(TZ=Asia/Tokyo date +%H:%M) に動いたので、デプロイせず翌日に回します(急ぐときは手動で実行してください)"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          elif [ "${{ inputs.force }}" = "true" ]; then
             echo "force が指定されたので、変更の有無にかかわらずデプロイします"
             echo "deploy=true" >> "$GITHUB_OUTPUT"
           elif ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
