@@ -4,18 +4,39 @@
 //   Discord API は、サーバー情報 1 + 操作した人 1 + bot 1 + ログ 1 + DM 2 = 6回
 //   隔離する種類なら、操作した人を隔離する(quarantine.js。多くて +3回)。隔離の解除(unq)なら、解かれた人を隔離し直す
 // NUKE_MORE: 操作を足して、ログを書き換える(Discord API 1回。隔離の解除が含まれていれば、その対処も)
-// ログのボタン: 🔓 隔離を解く(an_b:rel:<事件>)/ ✅ 確認済み(an_b:ok:<事件>)。押せるのはオーナーと信頼するユーザーだけ
+// ログのボタン: ♻️ 巻き戻す(an_b:rs:<事件> → 確認 an_b:rsc:<事件>:<期限>:<署名>)/ 🔓 隔離を解く(an_b:rel:<事件>)/ ✅ 確認済み(an_b:ok:<事件>)
+//   押せるのはオーナーと信頼するユーザーだけ。巻き戻しは restore.js(数件ずつ。続きは毎分の cron が restoreStep で進める)
 import { dc, send, editOriginal } from "../../lib/discord.js";
 import { json, reply } from "../../lib/interactions.js";
 import { loadSecure } from "../secure/store.js";
 import { loadAn } from "./config.js";
 import { LABELS, A, UNQ } from "./rules.js";
-import { createIncident, getIncident, addActions, listActions, setLogMessage, setInfo, setStatus, deleteIncident } from "./store.js";
+import { sign, expOf, expired } from "../../lib/challenge.js";
+import {
+  createIncident,
+  getIncident,
+  addActions,
+  listActions,
+  setLogMessage,
+  setInfo,
+  setStatus,
+  deleteIncident,
+  startRestore,
+  acquireRestore,
+  releaseRestore,
+  setActionState,
+  saveRestoreMap,
+  quarantinedSet,
+} from "./store.js";
 import { quarantine, release, fixUnquarantine } from "./quarantine.js";
+import { runRestore } from "./restore.js";
 
 const KEY_RE = /^\d{15,25}-\d{15,25}-\d{10,16}$/;
 const NO_PERM = "このボタンは、サーバーのオーナーと Anti-Nuke の「信頼するユーザー」だけが押せます。";
 const QUARANTINED = new Set(["done", "partial"]);
+const CONFIRM_MS = 5 * 60_000;
+const RESTORE_ICON = { done: "✅", fail: "❌", skip: "➖", wip: "⏳" };
+const UNRESTORABLE_NOTE = "戻せないもの: 消されたメッセージ、キックされた人(BAN は解きますが、どちらも招待し直しが必要です)、消されたロールを持っていた人、消された Webhook、アイコンなどの画像";
 const MAX_TARGETS = 20;
 
 const clean = (s) => String(s ?? "").replace(/[`*_~|\\<>@#]/g, "").slice(0, 60) || "(名前なし)";
@@ -66,7 +87,7 @@ export function describe(a) {
     case A.BOT_ADD:
       return `🤖 bot を追加: <@${t}>`;
     case A.GUILD_UPDATE:
-      return `⚙️ サーバー設定を変更: ${(a.changes ?? []).map((c) => clean(c.key)).join("・") || "?"}`;
+      return `⚙️ サーバー設定を変更: ${(a.changes ?? []).map((c) => String(c.key).replace(/[^\w]/g, "")).join("・") || "?"}`;
     default:
       return `・操作(種類 ${a.type})`;
   }
@@ -82,6 +103,7 @@ export function incidentEmbed(inc, actions) {
   if (info.fix?.length) extra.push({ name: "隔離の解除への対処", value: info.fix.join("\n").slice(0, 1024) });
   const status = [info.released ? `🔓 <@${info.released.by}> が隔離を解きました: ${info.released.text}` : "", info.closed ? `✅ <@${info.closed}> が確認済みにしました。` : ""].filter(Boolean);
   if (status.length) extra.push({ name: "対応", value: status.join("\n").slice(0, 1024) });
+  if (inc.restore_status) extra.push({ name: "♻️ 巻き戻し", value: restoreText(inc, actions).slice(0, 1024) });
   const lines = [
     `**操作した人:** <@${inc.executor}>(${inc.executor})${info.bot ? " 🤖 bot" : ""}`,
     inc.kind === UNQ ? "**検知:** 隔離の解除(隔離中の人へのロールの付与・タイムアウトの解除、隔離ロールの変更など)" : `**検知:** ${LABELS[inc.kind] ?? inc.kind} が ${info.count ?? "?"}件${info.window ? ` / ${info.window}秒以内` : ""}`,
@@ -89,7 +111,8 @@ export function incidentEmbed(inc, actions) {
   ];
   if (info.above?.length) lines.push(`⚠️ この人は bot より上のロール ${info.above.map((id) => `<@&${id}>`).join(" ")} を持っています。オーナーがロールを外すか、bot のロールを上に移動してください。`);
   if (info.owner) lines.push(`オーナー: <@${info.owner}>`);
-  const shown = actions.slice(0, MAX_TARGETS).map(describe);
+  const icon = (a) => (inc.restore_status ? `${RESTORE_ICON[(a.restore ?? "").split(":")[0]] ?? "⏳"} ` : "");
+  const shown = actions.slice(0, MAX_TARGETS).map((a) => icon(a) + describe(a));
   let list = shown.join("\n");
   if (actions.length > MAX_TARGETS) list += `\n…ほか ${actions.length - MAX_TARGETS}件`;
   return {
@@ -106,10 +129,31 @@ export function incidentEmbed(inc, actions) {
   };
 }
 
+// 巻き戻しの進み具合
+function restoreText(inc, actions) {
+  const n = { done: 0, fail: 0, skip: 0, wait: 0 };
+  for (const a of actions) {
+    const k = (a.restore ?? "").split(":")[0];
+    n[k in n ? k : "wait"]++;
+  }
+  const head =
+    inc.restore_status === "done"
+      ? `<@${inc.restore_by}> が巻き戻しました。戻した ${n.done} / 失敗 ${n.fail} / 戻さない ${n.skip}`
+      : `<@${inc.restore_by}> が巻き戻しを始めました。戻した ${n.done} / 失敗 ${n.fail} / 戻さない ${n.skip} / 残り ${n.wait}(残りは1分ごとに進めます)`;
+  const notes = actions
+    .filter((a) => /^(fail|skip):/.test(a.restore ?? ""))
+    .map((a) => `${RESTORE_ICON[a.restore.split(":")[0]]} ${a.restore.slice(5)}`);
+  const uniq = [...new Set(notes)];
+  const lines = [head, ...uniq.slice(0, 8), uniq.length > 8 ? `…ほか ${uniq.length - 8}件` : ""];
+  if (inc.restore_status === "done") lines.push(UNRESTORABLE_NOTE);
+  return lines.filter(Boolean).join("\n");
+}
+
 // ログのボタン
 export function incidentButtons(inc) {
   const info = inc.info ?? {};
   const b = [];
+  if (!inc.restore_status) b.push({ type: 2, style: 4, custom_id: `an_b:rs:${inc.id}`, label: "♻️ 巻き戻す" });
   if (QUARANTINED.has(info.q?.state) && !info.released) b.push({ type: 2, style: 1, custom_id: `an_b:rel:${inc.id}`, label: "🔓 隔離を解く" });
   if (!info.closed) b.push({ type: 2, style: 3, custom_id: `an_b:ok:${inc.id}`, label: "✅ 確認済み" });
   return b.length ? [{ type: 1, components: b }] : [];
@@ -209,13 +253,37 @@ export async function handleNukeMore(ev, env) {
   await refreshLog(env, inc);
 }
 
-async function refreshLog(env, inc) {
+export async function refreshLog(env, inc) {
   if (!inc.log_channel || !inc.log_message) return null;
   const embed = incidentEmbed(inc, await listActions(env, inc.id));
   return dc(env, `/channels/${inc.log_channel}/messages/${inc.log_message}`, {
     method: "PATCH",
     body: JSON.stringify({ embeds: [embed], components: incidentButtons(inc), allowed_mentions: { parse: [] } }),
   });
+}
+
+// ---------- 巻き戻し ----------
+// 1回分を進めて、ログを書き換える(ボタンを押したときと、毎分の cron から)。budget.left を減らす
+export async function restoreStep(env, id, budget) {
+  const inc = await acquireRestore(env, id);
+  if (!inc) return false;
+  let done = false;
+  try {
+    // 1週間たっても終わらない(権限がなく毎回失敗する)ものは、残りを失敗として終える
+    if (Date.now() - inc.created_at > 7 * 86_400_000) {
+      for (const a of await listActions(env, id)) if (!a.restore || a.restore.startsWith("wip:")) await setActionState(env, a.id, "fail:期限切れ(1週間)で中止しました");
+      done = true;
+    } else {
+      const r = await runRestore(env, inc, budget, { listActions, setActionState, saveMap: saveRestoreMap, quarantined: quarantinedSet });
+      done = r.done;
+    }
+  } finally {
+    await releaseRestore(env, id, done);
+  }
+  const now = await getIncident(env, id);
+  budget.left--;
+  await refreshLog(env, now);
+  return done;
 }
 
 // ---------- ログのボタン ----------
@@ -229,6 +297,40 @@ export async function handleButton(i, env, ctx) {
   if (!guild) return reply("⚠️ サーバー情報を取得できませんでした。もう一度押してください。");
   if (uid !== guild.owner_id && !cfg.trusted.includes(uid)) return reply(NO_PERM);
   const view = async () => ({ embeds: [incidentEmbed(inc, await listActions(env, inc.id))], components: incidentButtons(inc), allowed_mentions: { parse: [] } });
+
+  // ♻️ 巻き戻す → 本人だけに見える確認(署名付きのボタン。5分)
+  if (op === "rs") {
+    if (inc.restore_status) return reply("この事件はすでに巻き戻しを始めています。");
+    const exp = expOf(CONFIRM_MS);
+    const sig = await sign(env, "antinuke", `${gid}:${uid}:${inc.id}:${exp}`);
+    return json({
+      type: 4,
+      data: {
+        flags: 64,
+        content: [
+          "**この事件の操作を巻き戻しますか?**",
+          "消されたロール → カテゴリ → チャンネルを写しから作り直し、変えられた設定・権限を戻し、BAN を解き、作られたチャンネル・ロール・Webhook を消します。",
+          "API の回数の制限があるため、数件ずつ進めます(多いと数分かかります)。進み具合はログに出ます。",
+          inc.info?.above?.length || inc.info?.q?.state === "partial" ? "⚠️ 操作した人を隔離しきれていません。操作が続いている場合は、先にオーナーがその人のロールを外してください。" : "",
+          `※ ${UNRESTORABLE_NOTE}`,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        components: [{ type: 1, components: [{ type: 2, style: 4, custom_id: `an_b:rsc:${inc.id}:${exp}:${sig}`, label: "♻️ 巻き戻しを始める" }] }],
+        allowed_mentions: { parse: [] },
+      },
+    });
+  }
+  if (op === "rsc") {
+    const [, , , exp, sig] = (i.data.custom_id ?? "").split(":");
+    if (expired(exp) || (await sign(env, "antinuke", `${gid}:${uid}:${inc.id}:${exp}`)) !== sig) {
+      return json({ type: 7, data: { content: "⚠️ 確認の期限が切れました。ログの「♻️ 巻き戻す」をもう一度押してください。", components: [] } });
+    }
+    if (!(await startRestore(env, inc.id, uid))) return json({ type: 7, data: { content: "この事件はすでに巻き戻しを始めています。", components: [] } });
+    // この呼び出しで使える分だけ進める(続きは毎分の cron)
+    ctx.waitUntil(restoreStep(env, inc.id, { left: Math.max(5, (Number(env.SUBREQUEST_BUDGET) || 35) - 3) }).catch((e) => console.error(e)));
+    return json({ type: 7, data: { content: "♻️ 巻き戻しを始めました。進み具合はログのメッセージに出ます。", components: [] } });
+  }
 
   if (op === "ok") {
     inc.info.closed = uid;

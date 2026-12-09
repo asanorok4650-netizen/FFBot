@@ -4,12 +4,13 @@
 // 数えるのは Gateway(Render)のメモリ(gateway/antinuke.js。判定は rules.js を共有)。Worker に届くのは、しきい値を超えたとき(NUKE)と、その後の操作(NUKE_MORE)だけ
 // 設定は /secure panel の Anti-Nuke の編集パネル(panel.js)で行う。このモジュールにスラッシュコマンドはない
 //
-// custom_id: an_p:…(パネル)/ an_m:…(モーダル)/ an_b:rel|ok:<事件>(ログのボタン)
+// custom_id: an_p:…(パネル)/ an_m:…(モーダル)/ an_b:rs|rsc|rel|ok:<事件>(ログのボタン。rs は巻き戻しの確認、rsc は確認したあとのボタン)
+// 巻き戻し(restore.js)は、ボタンで始めて、続きを毎分の scheduled で進める
 import { reply } from "../../lib/interactions.js";
 import { anIndex } from "./config.js";
-import { handleNuke, handleNukeMore, handleButton } from "./core.js";
+import { handleNuke, handleNukeMore, handleButton, restoreStep } from "./core.js";
 import { handlePanel } from "./panel.js";
-import { purgeIncidents, quarantinedByGuild } from "./store.js";
+import { purgeIncidents, quarantinedByGuild, runningRestores } from "./store.js";
 
 export const prefix = "an_";
 export const key = "antinuke"; // /internal/targets での名前(command がないため)
@@ -40,11 +41,26 @@ export async function handleGatewayEvent(event, env) {
   if (event.type === "NUKE_MORE") return handleNukeMore(event, env);
 }
 
-// 30日を過ぎた事件を1日1回消す
-export async function scheduled(env) {
+// 毎分: 巻き戻しの続きを進める(budget の分だけ)。1日1回: 30日を過ぎた事件を消す
+export async function scheduled(env, budget) {
+  let running = [];
+  try {
+    running = await runningRestores(env);
+  } catch {
+    // マイグレーション 013-antinuke-restore.sql が未適用
+  }
+  for (const r of running) {
+    if (budget.left < 6) break;
+    try {
+      await restoreStep(env, r.id, budget);
+    } catch (e) {
+      console.error(`antinuke: 巻き戻し ${r.id}: ${e.message}`);
+    }
+  }
   const now = new Date();
   if (now.getUTCHours() !== 19 || now.getUTCMinutes() !== 23) return;
   try {
+    // 巻き戻し中の事件は消さない
     await purgeIncidents(env, now.getTime() - RETENTION_DAYS * 86_400_000);
   } catch {
     // マイグレーション 011-antinuke.sql が未適用

@@ -58,8 +58,8 @@ export async function listActions(env, incidentId) {
 // 古い事件を消す
 export async function purgeIncidents(env, before) {
   await env.DB.batch([
-    env.DB.prepare("DELETE FROM nuke_actions WHERE incident_id IN (SELECT id FROM nuke_incidents WHERE created_at < ?)").bind(before),
-    env.DB.prepare("DELETE FROM nuke_incidents WHERE created_at < ?").bind(before),
+    env.DB.prepare("DELETE FROM nuke_actions WHERE incident_id IN (SELECT id FROM nuke_incidents WHERE created_at < ? AND restore_status IS NOT 'running')").bind(before),
+    env.DB.prepare("DELETE FROM nuke_incidents WHERE created_at < ? AND restore_status IS NOT 'running'").bind(before),
   ]);
 }
 
@@ -99,4 +99,37 @@ export async function quarantinedByGuild(env) {
   const out = {};
   for (const r of results) (out[r.guild_id] ??= []).push(r.user_id);
   return out;
+}
+
+// ---------- 巻き戻し ----------
+const LEASE_MS = 60_000;
+
+// 巻き戻しを始める(まだ始めていなければ)。始められたら true
+export async function startRestore(env, id, by) {
+  const r = await env.DB.prepare("UPDATE nuke_incidents SET restore_status = 'running', restore_by = ?, restore_lease = 0 WHERE id = ? AND restore_status IS NULL").bind(by, id).run();
+  return (r.meta?.changes ?? 0) > 0;
+}
+
+// 処理中の目印を取る。取れたら事件を返す(同じ事件を同時に2か所で処理しない)
+export async function acquireRestore(env, id) {
+  const now = Date.now();
+  const r = await env.DB.prepare("UPDATE nuke_incidents SET restore_lease = ? WHERE id = ? AND restore_status = 'running' AND restore_lease < ?").bind(now + LEASE_MS, id, now).run();
+  return (r.meta?.changes ?? 0) > 0 ? getIncident(env, id) : null;
+}
+
+export const releaseRestore = (env, id, done) =>
+  env.DB.prepare("UPDATE nuke_incidents SET restore_lease = 0, restore_status = CASE WHEN ? THEN 'done' ELSE restore_status END WHERE id = ?").bind(done ? 1 : 0, id).run();
+
+export const setActionState = (env, id, state) => env.DB.prepare("UPDATE nuke_actions SET restore_state = ? WHERE id = ?").bind(String(state).slice(0, 300), id).run();
+export const saveRestoreMap = (env, id, map) => env.DB.prepare("UPDATE nuke_incidents SET restore_map = ? WHERE id = ?").bind(JSON.stringify(map), id).run();
+
+// 巻き戻し中の事件(古い順)
+export async function runningRestores(env, limit = 5) {
+  const { results } = await env.DB.prepare("SELECT id, created_at FROM nuke_incidents WHERE restore_status = 'running' ORDER BY created_at LIMIT ?").bind(limit).all();
+  return results;
+}
+
+export async function quarantinedSet(env, gid) {
+  const { results } = await env.DB.prepare("SELECT user_id FROM nuke_quarantine WHERE guild_id = ?").bind(gid).all();
+  return new Set(results.map((r) => r.user_id));
 }
