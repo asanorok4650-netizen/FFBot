@@ -17,6 +17,7 @@ import { permscanPanel, permscanSummary } from "../permscan/panel.js";
 import { botgroupPanel, botgroupSummary, setupBotgroup } from "../botgroup/panel.js";
 import { warnPanel, warnSummary } from "../warn/panel.js";
 import { heatPanel, heatSummary } from "../heat/panel.js";
+import { antinukePanel, antinukeSummary } from "../antinuke/panel.js";
 
 export { command } from "./command.js";
 export const prefix = "sc:";
@@ -96,6 +97,16 @@ const MODULES = [
     description: "投稿ごとに Heat がたまり、超えたら自動で処罰(連投・同じ内容・メンション・広告・危険なリンクなど)",
     summary: heatSummary,
     open: (env, gid, note) => heatPanel(env, gid, note),
+    // 導入作業はいらない(setup なし)。パネルでオンにする
+  },
+  {
+    key: "antinuke",
+    name: "Anti-Nuke",
+    emoji: "🛡️",
+    description: "管理者・bot も含めて、チャンネル・ロールの大量削除や大量BANなどの不審な管理操作を検知してログに出す",
+    summary: antinukeSummary,
+    // 操作できるのはオーナーと信頼するユーザーだけなので、開いた人を渡す
+    open: (env, gid, note, { user } = {}) => antinukePanel(env, gid, note, { user }),
     // 導入作業はいらない(setup なし)。パネルでオンにする
   },
 ];
@@ -203,7 +214,7 @@ export async function handleComponent(i, env, ctx) {
 
   if (id === "sc:mod") {
     const m = MODULES.find((x) => x.key === i.data.values?.[0]);
-    return json({ type: 7, data: m ? await m.open(env, gid) : await home(env, gid, "⚠️ そのモジュールは見つかりませんでした。") });
+    return json({ type: 7, data: m ? await m.open(env, gid, "", { user: i.member?.user?.id }) : await home(env, gid, "⚠️ そのモジュールは見つかりませんでした。") });
   }
 
   if (id === "sc:log") {

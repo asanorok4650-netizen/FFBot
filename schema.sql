@@ -1,6 +1,6 @@
 -- bump状態のテーブル(D1: ffbot)。サーバー×ボードごとに1行
 -- 新規作成: wrangler d1 execute ffbot --remote --file=schema.sql
--- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql、004-rr-dashboard.sql、005-lockdown.sql、006-honeypot.sql、007-warn.sql、008-warn-appeal.sql、009-warn-appeal-retry.sql、010-verify-web.sql)
+-- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql、004-rr-dashboard.sql、005-lockdown.sql、006-honeypot.sql、007-warn.sql、008-warn-appeal.sql、009-warn-appeal-retry.sql、010-verify-web.sql、011-antinuke.sql)
 -- phase: watching(bump待ち) / cooldown(通知待ち) / notifying(通知を送信中。claimed_at から2分たつと別の呼び出しが取り直せる)
 -- last_seen: この時刻より後のbumpだけを拾う基準(ms) / bumped_at: 直近のbump時刻(ms) / claimed_at: 通知の送信権を取った時刻(ms)
 CREATE TABLE IF NOT EXISTS bump_state (
@@ -160,3 +160,33 @@ CREATE TABLE IF NOT EXISTS verify_marks (
   PRIMARY KEY (guild_id, kind, hash, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_verify_marks_created ON verify_marks (created_at);
+
+-- Anti-Nuke(/secure panel の Anti-Nuke): 不審な管理操作の事件と、その操作の記録(消されたチャンネル・ロールの写しを含む)。30日で消す
+-- nuke_incidents: id = Gateway が付けたキー(<サーバー>-<操作した人>-<時刻>) / kind = しきい値を超えた種類 / status = open など / info = ログ表示用の情報(JSON)
+--                 log_channel・log_message = ログのメッセージ(続きの操作が届いたら書き換える)
+-- nuke_actions:   監査ログの1件。data = { kinds, changes, options, snap }(JSON) / restore_state = 巻き戻しの状態
+CREATE TABLE IF NOT EXISTS nuke_incidents (
+  id          TEXT    PRIMARY KEY,
+  guild_id    TEXT    NOT NULL,
+  executor    TEXT    NOT NULL,
+  kind        TEXT    NOT NULL,
+  status      TEXT    NOT NULL DEFAULT 'open',
+  info        TEXT    NOT NULL DEFAULT '{}',
+  created_at  INTEGER NOT NULL,
+  log_channel TEXT,
+  log_message TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_nuke_incidents_guild ON nuke_incidents (guild_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_nuke_incidents_created ON nuke_incidents (created_at);
+
+CREATE TABLE IF NOT EXISTS nuke_actions (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  incident_id   TEXT    NOT NULL,
+  guild_id      TEXT    NOT NULL,
+  type          INTEGER NOT NULL,
+  target        TEXT,
+  data          TEXT    NOT NULL,
+  at            INTEGER NOT NULL,
+  restore_state TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_nuke_actions_incident ON nuke_actions (incident_id);

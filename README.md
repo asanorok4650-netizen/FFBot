@@ -116,6 +116,17 @@
   - レポートは、同じころにラインを超えた人をまとめるため10秒待ってから送る(サーバーごとに既定5分に1回まで)。一覧には、ラインを超えたときの最高の Heat・いまの Heat・主な要素・最後に発言したチャンネルが出る
   - **Heat の計算は Gateway(Render)のメモリだけで行う**。全メッセージを Worker に送ると無料枠(Worker のリクエスト・D1 の書き込み)を使い切るため。Worker に届くのは、処罰ライン・レポートラインを超えたときだけ。D1 は使わない。本文は保存せず、直近の本文も10分ほどで消える。Gateway の再起動(毎日のデプロイなど)で Heat は0に戻る
   - 使うには Gateway が必要。本文を見る判定(同じ内容・広告・リンク・ブラックリスト)には、Developer Portal の **Message Content Intent** と Render の `ENABLE_MESSAGE_CONTENT=1` も必要(ないと、投稿頻度・メンション・添付だけで判定する)
+- **🛡️ Anti-Nuke**(導入作業はいらない。パネルでオンにする)
+  - 監査ログを見張り、同じ人が短い時間(既定60秒)に次の操作をしたら **事件** としてログに1通送り、オーナーに DM する(DM はパネルで止められる)
+    - チャンネルの削除 3件 / 作成 6件、ロールの削除 3件 / 作成 6件、BAN 3件、キック 4件(メンバーの一括削除は1回で)、Webhook の作成・削除 3件、危険な権限の付与 1件(ロールに管理者・キック・BAN・チャンネル/サーバー/ロール/Webhook の管理・@everyone へのメンションを足す、そういうロールを人に付ける)、bot の追加 1件、サーバー設定の変更 1件
+  - **管理者・ほかの bot も監視する**(乗っ取られた管理者アカウント・悪意のある bot を止めるため)。数えないのは、オーナー・信頼するユーザー(最大10)・FFBot 自身だけ
+  - **このパネルを操作できるのはオーナーと信頼するユーザーだけ**(ほかの管理者は状態を見るだけ)。信頼するユーザーを変えられるのはオーナーだけ
+  - 事件のログ: 操作した人(bot かどうか)・検知した種類と件数・種類ごとの件数・操作の一覧(消されたチャンネル・ロールの名前、BAN された人など。最大20件)。事件のあと60秒は、同じ人のほかの操作も記録してログを書き換える
+  - 操作した人が bot より上のロールを持っていたら、ログにそのロールを出す。パネルにも bot より上にあるロールの一覧が出る(この人たちには今後の隔離などができない。bot のロールをできるだけ上に移動しておく)
+  - 監視する操作は選べる。件数と数える時間(10〜600秒)は「件数 (1)」「件数 (2)・時間」で変えられる
+  - **数えるのは Gateway(Render)のメモリだけ**。ふつうの管理操作では Worker にも D1 にも何も送らない。D1 に書くのは事件があったときだけ(事件と操作の記録、消されたチャンネル・ロールの写し。30日で消す)
+  - 使うには Gateway(`GuildModeration` インテント。特権ではないので Developer Portal の設定は不要)と、botの「**監査ログを表示**」権限、D1 のマイグレーション `011-antinuke.sql` が必要。Gateway の再起動(毎日のデプロイなど)で数えた件数は0に戻る
+  - 防げないこと: bot がキックされたあとはログを送れない(オーナーへの DM も、ほかに共通のサーバーがなければ届かない)。監査ログに出ない操作は検知できない
 
 **特殊なチャンネルの権限の自動設定について:** 間違えて普通のチャンネルを選んだときに変えてしまわないよう、直近の投稿に人(bot以外)の書き込みがあるチャンネルは自動では設定しない。そのときは各パネルの「🔒 チャンネルの権限」で設定する(一度設定したチャンネルは、次からは自動で設定し直す)。変えるのは上に書いた権限だけで、ほかの権限の上書きはそのまま残す。
 
@@ -130,6 +141,8 @@
 Botグループには、botに「ロールの管理」権限と、Botロールより上にあるbotのロールが必要。
 
 荒らし対策には、botに「メッセージの管理」と、処罰に応じた「メンバーをタイムアウト」「メンバーをキック」「メンバーをBAN」権限、相手より上にあるbotのロールが必要。
+
+Anti-Nuke には、botに「監査ログを表示」権限が必要。
 
 警告の自動処分には、処分に応じた「メンバーをタイムアウト」「メンバーをキック」「メンバーをBAN」権限と、相手より上にあるbotのロールが必要。異議申し立てには、さらに「チャンネルの管理」「ロールの管理」権限と、申し立て中ロールより上にあるbotのロールが必要。
 
@@ -205,13 +218,14 @@ features/
   warn/                   /warn(入口・右クリック index.js、コマンド定義 command.js、設定・警告文 config.js、警告・取り消し core.js、異議申し立て appeal.js、D1 store.js、警告の編集パネル panel.js)
   botgroup/               Botグループ(参加時・cronの付与 index.js、botの検出・付与 core.js、設定 config.js、Botグループの編集パネル panel.js)
   heat/                   荒らし対策(入口 index.js、判定 score.js(Gateway と共有)、処罰・レポート core.js、設定 config.js、基本と高度な設定のパネル panel.js)
+  antinuke/               Anti-Nuke(入口・cron index.js、判定のルール rules.js(Gateway と共有)、事件のログ core.js、設定 config.js、D1 store.js、パネル panel.js)
   honeypot/               ハニーポット(処分 index.js、設定 config.js、警告文・カウンターの D1 store.js、ハニーポットの編集パネル panel.js)
   lockdown/               ロックダウン(入口・cron index.js、処理 core.js、設定 config.js、D1 store.js、ロックダウンのパネル panel.js)
   permsim/                /permsim(入口 index.js、コマンド定義 command.js、権限の計算 core.js)
   rr/                     /rr(入口 index.js、コマンド定義 command.js、リアクション処理 realtime.js、D1 store.js、絵文字 emoji.js)
   channelrole/            /channelrole(入口 index.js、コマンド定義 command.js、権限の上書き core.js、D1 store.js)
   gateway/                /gateway(接続確認)と、Gatewayからのイベントの受け口
-gateway/                  Render で常駐する Discord Gateway の中継(gateway/README.md。デプロイは毎日 午前3時ごろに GitHub Actions から。荒らし対策の Heat の計算 heat.js)
+gateway/                  Render で常駐する Discord Gateway の中継(gateway/README.md。デプロイは毎日 午前3時ごろに GitHub Actions から。荒らし対策の Heat の計算 heat.js、Anti-Nuke の監視 antinuke.js)
 scripts/register-commands.mjs   各機能の command を集めて登録
 ```
 
