@@ -33,7 +33,8 @@ concurrency:
 env:
   TAG: gateway-deployed
   # Gateway が使うファイル。gateway/index.js がリポジトリの別のファイルを import するようになったら、ここに足す
-  PATHS: gateway features/bump/boards.js lib/discord.js
+  # gateway/ の .md(説明書き)は動作に関係しないので除く(説明だけの変更で Discord に接続し直さないため)
+  PATHS: "gateway :(exclude)gateway/*.md features/bump/boards.js lib/discord.js"
 
 jobs:
   deploy:
