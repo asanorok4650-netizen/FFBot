@@ -10,6 +10,7 @@ import { loadLc, bitsOf } from "../lockdown/config.js";
 import { loadHc, actionOf } from "../honeypot/config.js";
 import { loadBg } from "../botgroup/config.js";
 import { loadWc, actionOf as warnActionOf } from "../warn/config.js";
+import { loadAn } from "../antinuke/config.js";
 
 const b = (n) => 1n << BigInt(n);
 const NAMES = [
@@ -29,16 +30,18 @@ const NAMES = [
   [b(1), "メンバーをキック"],
   [b(2), "メンバーをBAN"],
   [b(40), "メンバーをタイムアウト"],
+  [b(7), "監査ログを表示"],
 ];
 const [VIEW, SEND, EMBED, ATTACH, HISTORY, MANAGE_CHANNELS, MANAGE_ROLES, MANAGE_MESSAGES] = NAMES.map(([bit]) => bit);
 const POST = VIEW | SEND | EMBED;
+const VIEW_AUDIT_LOG = b(7);
 const ACTION_BIT = { ban: b(2), kick: b(1), timeout: b(40), delete: 0n };
 
 const missing = (have, need) => NAMES.filter(([bit]) => (need & bit) === bit && (have & bit) !== bit).map(([, n]) => `「${n}」`);
 
 // 各モジュールで必要なもの: guild(サーバー全体の権限)・channels([チャンネルID, 権限])・roles(botより下にあるべきロール)
 async function requirements(env, gid, once) {
-  const [sec, tc, vc, lc, hc, bg, wc] = await Promise.all([loadSecure, loadTc, loadVc, loadLc, loadHc, loadBg, loadWc].map((load) => once(load, env, gid)));
+  const [sec, tc, vc, lc, hc, bg, wc, an] = await Promise.all([loadSecure, loadTc, loadVc, loadLc, loadHc, loadBg, loadWc, loadAn].map((load) => once(load, env, gid)));
   return [
     ...(sec.logChannelId ? [{ emoji: "📝", name: "セキュリティログ", guild: 0n, channels: [[sec.logChannelId, POST]] }] : []),
     {
@@ -75,6 +78,8 @@ async function requirements(env, gid, once) {
       channels: wc.logChannelId ? [[wc.logChannelId, POST]] : [],
       roles: wc.appeal && wc.appealRoleId ? [wc.appealRoleId] : [],
     },
+    // Anti-Nuke: 監査ログのイベントを受け取るのに「監査ログを表示」が必要
+    ...(an.enabled ? [{ emoji: "🛡️", name: "Anti-Nuke", guild: VIEW_AUDIT_LOG, channels: an.logChannelId ? [[an.logChannelId, POST]] : [] }] : []),
   ];
 }
 

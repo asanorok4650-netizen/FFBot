@@ -8,6 +8,7 @@ import { Client, GatewayIntentBits, Options } from "discord.js";
 import { BOARDS } from "../features/bump/boards.js"; // bump botのIDはWorker側と共通
 import { textOf } from "../lib/discord.js"; // 判定用テキスト(Worker側と同じ)
 import { createHeat } from "./heat.js"; // 荒らし対策(Heat)の計算(features/heat/score.js を Worker と共有)
+import { createAntinuke } from "./antinuke.js"; // Anti-Nuke の監視(features/antinuke/rules.js を Worker と共有)
 
 const {
   DISCORD_TOKEN,
@@ -28,7 +29,8 @@ for (const [k, v] of Object.entries({ DISCORD_TOKEN, WORKER_URL, GATEWAY_SECRET 
 const BOARD_BY_BOT = new Map(BOARDS.map((b) => [b.botId, b]));
 
 // GuildMessageReactions: リアクションロール(/rr)のリアクション検知用(特権インテントではない)
-const intents = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMessageReactions];
+// GuildModeration: Anti-Nuke の監査ログのイベント(GUILD_AUDIT_LOG_ENTRY_CREATE)用(特権インテントではない。botに「監査ログを表示」権限が必要)
+const intents = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMessageReactions, GatewayIntentBits.GuildModeration];
 if (ENABLE_MESSAGE_CONTENT === "1") intents.push(GatewayIntentBits.MessageContent);
 // GuildMembers: メンバーの参加(GUILD_MEMBER_ADD)の検知用。特権インテントなので、Portalで有効にしないまま要求すると接続できない
 const MEMBERS = ENABLE_GUILD_MEMBERS === "1";
@@ -91,6 +93,7 @@ let verifyGuilds = null; // Set<guild_id>: 参加時に未認証ロールを付�
 let honeypotChannels = null; // Set<channel_id>: ハニーポットのチャンネル(/secure panel のハニーポット)
 let botgroupGuilds = null; // Set<guild_id>: botにBotロールを自動で付けるサーバー(/secure panel のBotグループ)
 let heatGuilds = null; // { [guild_id]: 判定用の設定 }: 荒らし対策(Heat)がオンのサーバー(/secure panel の荒らし対策)
+let antinukeGuilds = null; // { [guild_id]: { t: 信頼するユーザー, k: { 種類: 件数 }, w: 秒 } }: Anti-Nuke がオンのサーバー
 let lastRefresh = 0;
 let refreshing = null;
 let warnedContent = false;
@@ -111,6 +114,7 @@ function refreshTargets() {
         honeypotChannels = new Set(body.honeypot?.channelIds ?? []);
         botgroupGuilds = new Set(body.botgroup?.guildIds ?? []);
         heatGuilds = body.heat?.guilds ?? {};
+        antinukeGuilds = body.antinuke?.guilds ?? {};
         if (Object.keys(heatGuilds).length && ENABLE_MESSAGE_CONTENT !== "1" && !warnedContent) {
           warnedContent = true;
           console.warn("荒らし対策(Heat)がオンのサーバーがありますが、ENABLE_MESSAGE_CONTENT=1 ではないため、本文を見る判定(同じ内容・広告・リンク・ブラックリスト)が働きません");
@@ -212,6 +216,47 @@ client.on("raw", async (p) => {
 const heat = createHeat({ send, fetchInvite: (code) => client.fetchInvite(code), guilds: () => heatGuilds });
 client.on("raw", async (p) => {
   if (p.t === "MESSAGE_CREATE") await heat.onMessage(p.d);
+});
+
+// ---- Anti-Nuke(/secure panel の Anti-Nuke): 監査ログを数え、しきい値を超えたときだけ Worker に送る。計算は gateway/antinuke.js ----
+const antinuke = createAntinuke({
+  send,
+  guilds: () => antinukeGuilds,
+  ownerOf: (gid) => client.guilds.cache.get(gid)?.ownerId ?? null,
+  rolePerms: (gid, rid) => client.guilds.cache.get(gid)?.roles.cache.get(rid)?.permissions.bitfield.toString() ?? null,
+  selfId: () => client.user?.id ?? null,
+});
+// 消されるチャンネル・ロールの中身を写しておく(巻き戻し用)。raw は discord.js がキャッシュから消す前に届くので、await の前に読む
+client.on("raw", (p) => {
+  const d = p.d;
+  if (!d?.guild_id || !antinukeGuilds?.[d.guild_id]) return;
+  if (p.t === "CHANNEL_DELETE") {
+    const { last_message_id, last_pin_timestamp, ...snap } = d;
+    antinuke.remember(d.guild_id, d.id, snap);
+  } else if (p.t === "GUILD_ROLE_DELETE") {
+    const guild = client.guilds.cache.get(d.guild_id);
+    const r = guild?.roles.cache.get(d.role_id);
+    if (!r) return;
+    // このロールの権限の上書きが付いていたチャンネル(ロールを消すと上書きも消えるので、一緒に覚えておく)
+    const overwrites = [];
+    for (const ch of guild.channels.cache.values()) {
+      const o = ch.permissionOverwrites?.cache.get(d.role_id);
+      if (o) overwrites.push({ channel: ch.id, allow: o.allow.bitfield.toString(), deny: o.deny.bitfield.toString() });
+    }
+    antinuke.remember(d.guild_id, d.role_id, {
+      id: r.id,
+      name: r.name,
+      color: r.color,
+      hoist: r.hoist,
+      position: r.position,
+      permissions: r.permissions.bitfield.toString(),
+      mentionable: r.mentionable,
+      unicode_emoji: r.unicodeEmoji ?? null,
+      overwrites: overwrites.slice(0, 200),
+    });
+  } else if (p.t === "GUILD_AUDIT_LOG_ENTRY_CREATE") {
+    antinuke.onAudit(d).catch((e) => console.error("antinuke:", e.message));
+  }
 });
 
 // ---- Botグループ(/secure panel のBotグループ): botが入ったら BOT_JOIN として転送する ----
@@ -355,6 +400,7 @@ http
         members: MEMBERS,
         content: ENABLE_MESSAGE_CONTENT === "1",
         heat: { guilds: Object.keys(heatGuilds ?? {}).length, users: heat.size() },
+        antinuke: { guilds: Object.keys(antinukeGuilds ?? {}).length, watching: antinuke.size() },
       };
       if (u.searchParams.get("deep") === "1") body.worker = await pingWorker();
       res.writeHead(200, { "content-type": "application/json" });
@@ -382,6 +428,7 @@ setInterval(() => {
   const now = Date.now();
   for (const [id, exp] of forwarded) if (exp <= now) forwarded.delete(id);
   heat.cleanup(now); // 荒らし対策: 発言がなくなった人・オフにしたサーバーの人を消す
+  antinuke.cleanup(now); // Anti-Nuke: 古い写し・操作のない人を消す
 }, 5 * 60_000);
 
 // ---- 見張り: 接続できない状態が3分続いたら終了して、Renderに再起動してもらう ----
