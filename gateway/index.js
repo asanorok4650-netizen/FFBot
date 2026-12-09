@@ -225,6 +225,7 @@ const antinuke = createAntinuke({
   ownerOf: (gid) => client.guilds.cache.get(gid)?.ownerId ?? null,
   rolePerms: (gid, rid) => client.guilds.cache.get(gid)?.roles.cache.get(rid)?.permissions.bitfield.toString() ?? null,
   selfId: () => client.user?.id ?? null,
+  botRoleOf: (gid) => (client.user ? client.guilds.cache.get(gid)?.roles.botRoleFor(client.user)?.id ?? null : null),
 });
 // 消されるチャンネル・ロールの中身を写しておく(巻き戻し用)。raw は discord.js がキャッシュから消す前に届くので、await の前に読む
 client.on("raw", (p) => {

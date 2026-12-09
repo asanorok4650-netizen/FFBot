@@ -1,6 +1,6 @@
 -- bump状態のテーブル(D1: ffbot)。サーバー×ボードごとに1行
 -- 新規作成: wrangler d1 execute ffbot --remote --file=schema.sql
--- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql、004-rr-dashboard.sql、005-lockdown.sql、006-honeypot.sql、007-warn.sql、008-warn-appeal.sql、009-warn-appeal-retry.sql、010-verify-web.sql、011-antinuke.sql)
+-- すでに作成済みのDBは、migrations/ の未適用のものを順に流す(001-claimed-at.sql、002-rr.sql、003-channelrole.sql、004-rr-dashboard.sql、005-lockdown.sql、006-honeypot.sql、007-warn.sql、008-warn-appeal.sql、009-warn-appeal-retry.sql、010-verify-web.sql、011-antinuke.sql、012-antinuke-quarantine.sql)
 -- phase: watching(bump待ち) / cooldown(通知待ち) / notifying(通知を送信中。claimed_at から2分たつと別の呼び出しが取り直せる)
 -- last_seen: この時刻より後のbumpだけを拾う基準(ms) / bumped_at: 直近のbump時刻(ms) / claimed_at: 通知の送信権を取った時刻(ms)
 CREATE TABLE IF NOT EXISTS bump_state (
@@ -190,3 +190,15 @@ CREATE TABLE IF NOT EXISTS nuke_actions (
   restore_state TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_nuke_actions_incident ON nuke_actions (incident_id);
+
+-- Anti-Nuke の隔離: 隔離中の人。隔離を解くまで残す(解くと消す)
+-- roles = 隔離で外したロール(JSON配列) / bot_role = bot を隔離したとき、その bot のロールの { id, permissions }(元に戻す用) / incident_id = 隔離した事件
+CREATE TABLE IF NOT EXISTS nuke_quarantine (
+  guild_id    TEXT    NOT NULL,
+  user_id     TEXT    NOT NULL,
+  incident_id TEXT    NOT NULL,
+  roles       TEXT    NOT NULL DEFAULT '[]',
+  bot_role    TEXT,
+  created_at  INTEGER NOT NULL,
+  PRIMARY KEY (guild_id, user_id)
+);

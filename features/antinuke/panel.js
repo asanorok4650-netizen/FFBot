@@ -1,16 +1,21 @@
 // Anti-Nuke の編集パネル。/secure panel(features/secure)の一覧のメニューから開く
 // 管理者も監視の対象なので、このパネルを操作できるのは **オーナーと信頼するユーザーだけ**(ほかのモジュールと違う)。信頼するユーザーを変えられるのはオーナーだけ
 //   1. 信頼するユーザー・bot(最大10。数えない)  2. 監視する操作  3. ログチャンネル
-//   4. [オン/オフ] [件数 (1)] [件数 (2)・時間] [オーナーへの DM] [← 一覧に戻る]
+//   4. [オン/オフ] [件数 (1)] [件数 (2)・時間] [⚙️ 隔離と通知] [← 一覧に戻る]
+// 隔離と通知(同じメッセージを切り替える):
+//   1. 隔離ロール  2. 隔離する操作(ほかはログだけ)  3. タイムアウトの長さ
+//   4. [✨ 隔離ロールを作る] [🔒 隔離ロールの制限を設定] [📨 オーナーへの DM] [← 基本の設定へ]
 // 件数はモーダルで入れる(1つ5項目まで。2つの数値を持つ項目は「1/1」のように1欄に書く)
 // Discord API はパネルを開くたびに2回(サーバー情報 = オーナーとロール / bot のメンバー情報)
 import { json, reply } from "../../lib/interactions.js";
+import { editOriginal } from "../../lib/discord.js";
 import { label, textInput, modalValues, noteEmbed } from "../../lib/ui.js";
 import { direct } from "../../lib/memo.js";
 import { dc } from "../../lib/discord.js";
 import { pokeGateway } from "../../lib/gateway.js";
-import { loadAn, saveAn, countsOf, MAX_TRUSTED, WINDOW_RANGE, COUNT_RANGE } from "./config.js";
+import { loadAn, saveAn, countsOf, MAX_TRUSTED, WINDOW_RANGE, COUNT_RANGE, TIMEOUTS, timeoutLabel } from "./config.js";
 import { KINDS } from "./rules.js";
+import { createQuarantineRole, applyQuarantineRole } from "./quarantine.js";
 
 const NO_PERM = "Anti-Nuke の設定は、サーバーのオーナーと「信頼するユーザー」だけが変更できます(乗っ取られた管理者アカウントにオフにされないようにするため)。";
 const NOTE =
@@ -70,10 +75,12 @@ export async function antinukePanel(env, gid, note = "", { user, g } = {}) {
     `**信頼するユーザー:** ${cfg.trusted.length ? cfg.trusted.map((id) => `<@${id}>`).join(" ") : "なし"}(オーナー <@${owner}> は常に信頼。変えられるのはオーナーだけ)`,
     `**監視する操作(同じ人が ${cfg.window}秒以内に):**`,
     ...Object.entries(KINDS).map(([k, d]) => `${counts[k] ? "✅" : "⬜"} ${d.label}${counts[k] ? `: ${counts[k]}件` : ""}`),
-    `**ログ:** ${cfg.logChannelId ? `<#${cfg.logChannelId}>` : "セキュリティログ"} / **オーナーへの DM:** ${cfg.ownerDm ? "送る" : "送らない"}`,
+    `**隔離する操作:** ${cfg.qkinds.filter((k) => KINDS[k]).map((k) => KINDS[k].label).join("・") || "なし(ログだけ)"}(隔離の解除は常に隔離)`,
+    `**隔離:** ${cfg.qRoleId ? `<@&${cfg.qRoleId}>` : "⚠️ 隔離ロールがありません(ロールを外すだけ。⚙️ 隔離と通知 で作れます)"} / タイムアウト ${timeoutLabel(cfg.timeoutSec)}`,
+    `**ログ:** ${cfg.logChannelId ? `<#${cfg.logChannelId}>` : "セキュリティログ"} / **オーナーへの DM:** ${cfg.ownerDm ? "送る" : "送らない(隔離しきれなかったときだけ送る)"}`,
     "",
     above.length
-      ? `⚠️ bot より上のロール: ${above.slice(0, 15).join(" ")}${above.length > 15 ? ` ほか${above.length - 15}個` : ""}\nこれらのロールを持つ人の操作は記録できますが、今後の隔離などの対処ができません。サーバー設定で bot のロールをできるだけ上に移動してください。`
+      ? `⚠️ bot より上のロール: ${above.slice(0, 15).join(" ")}${above.length > 15 ? ` ほか${above.length - 15}個` : ""}\nこれらのロールを持つ人は隔離しきれません(外せるロールだけ外し、ログとオーナーへの DM で知らせます)。サーバー設定で bot のロールをできるだけ上に移動してください。`
       : "✅ bot のロールは一番上にあります。",
     "",
     `※ ${NOTE}`,
@@ -128,7 +135,7 @@ export async function antinukePanel(env, gid, note = "", { user, g } = {}) {
           button("an_p:on", cfg.enabled ? "🛡️ オン" : "⬜ オフ", cfg.enabled ? 3 : 2),
           button("an_p:m1", "件数 (1)"),
           button("an_p:m2", "件数 (2)・時間"),
-          button("an_p:dm", `📨 オーナーへの DM: ${cfg.ownerDm ? "送る" : "送らない"}`, cfg.ownerDm ? 1 : 2),
+          button("an_p:q", "⚙️ 隔離と通知"),
           button("sc:home", "← 一覧に戻る"),
         ],
       },
@@ -136,6 +143,68 @@ export async function antinukePanel(env, gid, note = "", { user, g } = {}) {
     allowed_mentions: { parse: [] },
   };
 }
+
+// ---------- 隔離と通知 ----------
+export async function quarantinePanel(env, gid, note = "", { g } = {}) {
+  const [cfg, gl] = await Promise.all([loadAn(env, gid), g ?? loadGuild(env, gid)]);
+  const qr = cfg.qRoleId && gl.guild?.roles.find((r) => r.id === cfg.qRoleId);
+  const lines = [
+    "**隔離すると:** 外せるロール(bot より下のロール)をすべて外して隔離ロールを付け、人ならタイムアウト、bot ならその bot のロールの権限を0にします。外したロールは覚えておき、ログの「🔓 隔離を解く」で戻します。",
+    `**隔離ロール:** ${cfg.qRoleId ? `<@&${cfg.qRoleId}>${!qr ? " ⚠️ 見つかりません" : qr.position >= gl.top ? " ⚠️ bot より上にあるため付けられません" : ""}` : "なし(ロールを外すだけ)"}`,
+    "隔離ロールは、全チャンネルで発言・リアクション・スレッド・ボイスの接続が拒否されます(見ることはできます)。新しく作ったチャンネルには「🔒 隔離ロールの制限を設定」を押し直してください。",
+    `**タイムアウト:** ${timeoutLabel(cfg.timeoutSec)}(管理者でも、ロールを外したあとならタイムアウトできます)`,
+    `**オーナーへの DM:** ${cfg.ownerDm ? "事件のたびに送る" : "隔離しきれなかったときだけ送る"}`,
+    "",
+    "**隔離を勝手に解く操作も見張ります:** 隔離中の人にロールを付ける・隔離ロールを外す・タイムアウトを解く、隔離ロールの権限を変える・消す、FFBot のロールの権限を減らす → その操作をした人を隔離し、隔離し直します(オーナーと信頼するユーザーの操作は除く)。",
+  ];
+  return {
+    content: "",
+    embeds: [{ title: "🛡️ Anti-Nuke — 隔離と通知", description: lines.join("\n").slice(0, 4000), color: 0xed4245 }, ...noteEmbed(note)],
+    components: [
+      {
+        type: 1,
+        components: [
+          { type: 6, custom_id: "an_p:qr", placeholder: "🔒 隔離ロール", min_values: 0, max_values: 1, ...(cfg.qRoleId ? { default_values: [{ id: cfg.qRoleId, type: "role" }] } : {}) },
+        ],
+      },
+      {
+        type: 1,
+        components: [
+          {
+            type: 3,
+            custom_id: "an_p:qk",
+            placeholder: "隔離する操作(選ばないものはログだけ)",
+            min_values: 0,
+            max_values: Object.keys(KINDS).length,
+            options: Object.entries(KINDS).map(([value, d]) => ({ label: `隔離: ${d.label}`, value, default: cfg.qkinds.includes(value) })),
+          },
+        ],
+      },
+      { type: 1, components: [{ type: 3, custom_id: "an_p:qt", placeholder: "タイムアウト", options: TIMEOUTS.map((t) => ({ label: `タイムアウト: ${t.label}`, value: String(t.sec), default: t.sec === cfg.timeoutSec })) }] },
+      {
+        type: 1,
+        components: [
+          { ...button("an_p:mkq", "✨ 隔離ロールを作る"), disabled: Boolean(qr) },
+          { ...button("an_p:qperm", "🔒 隔離ロールの制限を設定"), disabled: !qr },
+          button("an_p:dm", `📨 オーナーへの DM: ${cfg.ownerDm ? "毎回" : "隔離しきれないときだけ"}`, cfg.ownerDm ? 1 : 2),
+          button("an_p:main", "← 基本の設定へ"),
+        ],
+      },
+    ],
+    allowed_mentions: { parse: [] },
+  };
+}
+
+const roleResult = (res, rid) =>
+  res.error
+    ? `⚠️ チャンネル一覧を取得できませんでした(${res.error})。`
+    : [
+        res.done ? `✅ ${res.done}件のチャンネルで、<@&${rid}> の発言などを止めました。` : "",
+        res.failed.length ? `⚠️ ${res.failed.length}件は設定できませんでした(${[...new Set(res.failed)].join(", ")})。` : "",
+        res.rest ? `残り${res.rest}件あります。「🔒 隔離ロールの制限を設定」をもう一度押してください。` : "",
+      ]
+        .filter(Boolean)
+        .join("\n") || "すべてのチャンネルで設定済みです。";
 
 function modal(n, cfg) {
   const f = FORMS[n];
@@ -167,7 +236,7 @@ function parseForm(n, i) {
   return { values: out };
 }
 
-export async function handlePanel(i, env) {
+export async function handlePanel(i, env, ctx) {
   const gid = i.guild_id;
   const uid = i.member?.user?.id;
   const id = i.data.custom_id ?? "";
@@ -179,6 +248,57 @@ export async function handlePanel(i, env) {
     if (await saveAn(env, gid, cfg)) await pokeGateway(env);
     return json({ type: 7, data: await antinukePanel(env, gid, note, { user: uid, g }) });
   };
+  const updateQ = async (note) => {
+    if (await saveAn(env, gid, cfg)) await pokeGateway(env);
+    return json({ type: 7, data: await quarantinePanel(env, gid, note, { g }) });
+  };
+  const who = i.member?.user?.username ?? uid;
+
+  if (id === "an_p:q") return json({ type: 7, data: await quarantinePanel(env, gid, "", { g }) });
+  if (id === "an_p:main") return json({ type: 7, data: await antinukePanel(env, gid, "", { user: uid, g }) });
+  if (id === "an_p:qr") {
+    const rid = i.data.values?.[0] ?? null;
+    const r = rid && g.guild.roles.find((x) => x.id === rid);
+    if (r && (r.managed || rid === gid)) return json({ type: 7, data: await quarantinePanel(env, gid, "⚠️ そのロールは隔離ロールにできません(bot のロール・@everyone)。", { g }) });
+    if (r && BigInt(r.permissions) !== 0n) return json({ type: 7, data: await quarantinePanel(env, gid, "⚠️ 隔離ロールには、権限のないロールを選んでください(「✨ 隔離ロールを作る」で作れます)。", { g }) });
+    cfg.qRoleId = rid;
+    return updateQ(rid ? `✅ 隔離ロールを <@&${rid}> にしました。「🔒 隔離ロールの制限を設定」も押してください。` : "隔離ロールを外しました(隔離ではロールを外すだけになります)。");
+  }
+  if (id === "an_p:qk") {
+    cfg.qkinds = (i.data.values ?? []).filter((k) => KINDS[k]);
+    return updateQ(`✅ 隔離する操作を ${cfg.qkinds.length}種類にしました。`);
+  }
+  if (id === "an_p:qt") {
+    const sec = Number(i.data.values?.[0]);
+    if (TIMEOUTS.some((t) => t.sec === sec)) cfg.timeoutSec = sec;
+    return updateQ(`✅ タイムアウトを「${timeoutLabel(cfg.timeoutSec)}」にしました。`);
+  }
+  if (id === "an_p:dm") {
+    cfg.ownerDm = !cfg.ownerDm;
+    return updateQ(cfg.ownerDm ? "✅ 事件のたびにオーナーへ DM を送ります。" : "オーナーへの DM は、隔離しきれなかったときだけ送ります。");
+  }
+  if (id === "an_p:mkq" || id === "an_p:qperm") {
+    // ロールの作成とチャンネルごとの設定で時間がかかるので、先に応答して後から書き換える
+    ctx.waitUntil(
+      (async () => {
+        let note;
+        try {
+          let rid = cfg.qRoleId;
+          if (id === "an_p:mkq") {
+            const made = await createQuarantineRole(env, gid, who);
+            if (made.error) throw new Error(`ロールを作れませんでした(${made.error})。bot の「ロールの管理」権限を確認してください`);
+            rid = cfg.qRoleId = made;
+            if (await saveAn(env, gid, cfg)) await pokeGateway(env);
+          }
+          note = `${id === "an_p:mkq" ? `✅ 隔離ロール <@&${rid}> を作りました。\n` : ""}${roleResult(await applyQuarantineRole(env, gid, rid, who), rid)}`;
+        } catch (e) {
+          note = `⚠️ ${e.message}`;
+        }
+        await editOriginal(i, await quarantinePanel(env, gid, note));
+      })().catch((e) => console.error(e))
+    );
+    return json({ type: 6 });
+  }
 
   if (id === "an_p:trust") {
     if (!isOwner) return json({ type: 7, data: await antinukePanel(env, gid, "⚠️ 信頼するユーザーを変えられるのはオーナーだけです。", { user: uid, g }) });
@@ -197,10 +317,6 @@ export async function handlePanel(i, env) {
   if (id === "an_p:on") {
     cfg.enabled = !cfg.enabled;
     return update(cfg.enabled ? "✅ Anti-Nuke をオンにしました。" : "Anti-Nuke をオフにしました。");
-  }
-  if (id === "an_p:dm") {
-    cfg.ownerDm = !cfg.ownerDm;
-    return update(cfg.ownerDm ? "✅ 事件のたびにオーナーへ DM を送ります。" : "オーナーへの DM を止めました。");
   }
   if (id === "an_p:m1" || id === "an_p:m2") return json(modal(id.slice(-1), cfg));
   if (id === "an_m:1" || id === "an_m:2") {
