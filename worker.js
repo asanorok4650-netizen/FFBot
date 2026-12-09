@@ -1,7 +1,7 @@
 // FFBot Worker: cron毎分1本 + Discord Interactions + Gateway(Render)からのイベント受け口。機能は features/ にあり、ここは振り分けだけをする
 import { features } from "./features/index.js";
 import { verifySignature, json, reply } from "./lib/interactions.js";
-import { renderLanding } from "./lib/page.js";
+import { renderLanding, renderPrivacy } from "./lib/page.js";
 import { handleWeb } from "./features/verify/web.js";
 
 const byCommand = (name) => features.find((f) => f.command?.name === name || f.commands?.some((c) => c.name === name));
@@ -63,6 +63,11 @@ export default {
         )
       );
       return new Response("ok");
+    }
+
+    // プライバシーポリシー(運営者の連絡先は環境変数 PRIVACY_CONTACT)
+    if (req.method === "GET" && url.pathname === "/privacy") {
+      return new Response(renderPrivacy({ contact: env.PRIVACY_CONTACT }), { headers: { "content-type": "text/html; charset=utf-8" } });
     }
 
     // 認証の Web認証のページ(/v/<token>。features/verify/web.js)
