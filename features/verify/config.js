@@ -12,6 +12,8 @@ export const DEFAULTS = {
   unverifiedRole: null, // 未認証ロール(参加時に付与・認証時に解除)
   joinRole: false, // 参加時に未認証ロールを付与する(Gateway と Server Members Intent が必要)
   minAgeDays: 0, // アカウント作成からこの日数未満なら認証させない
+  autoReverify: false, // 警告されたら自動で再認証を求める(方式が web で、Web認証の記録がない認証済みの人だけ。reverify.js)
+  reverifyText: "", // 再認証のお願い(DM)の本文。空なら REVERIFY_TEXT
   channelId: null, // 最後にパネルを送ったチャンネル(認証チャンネル。おまかせ導入で作ったチャンネルを覚えておく)
   permsChannel: null, // 権限を自動設定したチャンネル(次からは人の投稿があっても設定し直す)
   posts: [], // 送信済みのパネル [{ c: チャンネルID, m: メッセージID }](文面を変えたら書き換える。lib/posted.js)
@@ -37,6 +39,10 @@ export const NET_POLICIES = {
   log: { label: "認証してログに出す", description: "認証させて、セキュリティログに接続元を出す" },
   allow: { label: "何もしない", description: "ふつうに認証させる" },
 };
+
+// 再認証のお願い(DM)の本文の既定。タイトル・サーバー名・理由・認証パネルへのボタンは固定で付く(reverify.js)
+export const REVERIFY_TEXT = "認証が終わるまで、サーバーの一部のチャンネルが使えません。お手数ですが、もう一度認証してください。";
+export const REVERIFY_MAX = 1000;
 
 const cfgKey = (gid) => `verify:cfg:${gid}`;
 const JOIN_KEY = "verify:join";

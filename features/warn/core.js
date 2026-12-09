@@ -1,10 +1,11 @@
 // 警告の実行と取り消し(/warn・右クリック・パネル・ログのボタンで共通)
 // 警告: 記録(D1)→ 警告文(チャンネル・DM)→ レベルに応じた自動処分 → 記録(ログ)の順。DMは処分(キック・BAN)の前に送る(あとからでは届かないため)
-// Discord APIは多くて6回(DMの宛先 1 + サーバー名 1 + DM 1 + チャンネル 1 + 処分 1 + ログ 1)
+// Discord APIは多くて6回(DMの宛先 1 + サーバー名 1 + DM 1 + チャンネル 1 + 処分 1 + ログ 1)。警告時の自動再認証が動くと、さらに最大 約11回
 import { dc, send } from "../../lib/discord.js";
 import { loadSecure } from "../secure/store.js";
 import { loadWc, sinceOf, stepFor, nextStep, warningMessage } from "./config.js";
 import { addWarning, levelOf, revokeWarnings } from "./store.js";
+import { autoReverify } from "../verify/reverify.js";
 
 const ADMIN = 1n << 3n;
 const MODERATE = 1n << 40n; // メンバーをタイムアウト(モデレーター向けの権限として使う)
@@ -107,6 +108,17 @@ export async function issueWarning(env, p) {
   if (step) failed = await punish(env, p.gid, p.user.id, step, `/warn: 警告レベル${level}で${step.label} — ${p.reason} (${p.moderator.username})`);
   const actionText = step ? `${step.label}${failed ? ` → ⚠️ 失敗(${failed})。botの権限と、botのロールが相手より上にあるか確認してください` : ""}` : "";
 
+  // Web認証の記録がない認証済みの人(Web認証を入れる前に認証した人)なら、再認証を求める(認証の設定でオンのとき。verify/reverify.js)
+  let reverified = null;
+  const gone = step && !failed && (step.kind === "kick" || step.kind === "ban");
+  if (p.inGuild && !gone) {
+    reverified = await autoReverify(env, p.gid, p.user.id, { warningId: id, guildName: p.guildName }).catch((e) => {
+      console.error(`warn: 自動再認証できませんでした(${e.message})`);
+      return null;
+    });
+  }
+  const reverifyText = reverified ? (reverified.ok ? "🔁 Web認証の記録がないため、再認証を求めました(認証用ロールを外し、DM で案内)。" : `⚠️ 自動再認証: ${reverified.text}`) : "";
+
   // 記録
   const logId = await logChannelOf(env, p.gid, cfg);
   let logged = null;
@@ -118,6 +130,7 @@ export async function issueWarning(env, p) {
       { name: "理由", value: p.reason.slice(0, 1000) },
     ];
     if (step) fields.push({ name: "自動処分", value: actionText });
+    if (reverified) fields.push({ name: "再認証", value: reverifyText.slice(0, 1000) });
     if (p.link) fields.push({ name: "対象のメッセージ", value: p.link });
     fields.push({
       name: "通知",
@@ -135,6 +148,7 @@ export async function issueWarning(env, p) {
     `✅ <@${p.user.id}> に警告しました(#${id})。警告レベル **Lv.${level}**(+${p.points}点)`,
     p.inGuild ? "" : "ℹ️ この人はサーバーにいません(記録だけ残しました)。",
     step ? `自動処分: ${actionText}` : next ? `次の処分: Lv.${next.at} で ${next.label}` : "",
+    reverifyText,
     doPost ? (posted ? "" : `⚠️ このチャンネルに警告文を出せませんでした。botの「メッセージを送信」「埋め込みリンク」権限を確認してください。`) : "",
     cfg.dm && !dm ? "⚠️ 本人にDMを送れませんでした(DMを受け付けていない可能性があります)。" : "",
     logId ? (logged ? "" : "⚠️ ログを送れませんでした。ログのチャンネルの権限を確認してください。") : "ℹ️ ログの送信先が未設定です(/secure panel の警告で設定できます)。",

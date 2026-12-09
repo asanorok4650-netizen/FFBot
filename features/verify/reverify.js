@@ -1,12 +1,14 @@
 // 再認証させる: メンバーを右クリック → アプリ →「再認証させる」→ 理由のモーダル → 認証用ロールを外し、未認証ロールを付けて、DM で再認証を頼む
 // Web認証を入れる前に認証した人に、もう一度(端末やブラウザの記録が残る形で)認証してもらうためのもの
+// 警告されたときにも自動で求められる(autoReverify。設定の autoReverify がオンのとき)。DM の本文は設定の reverifyText(/secure panel の認証の「⚙️ 条件・再認証」)
 // custom_id: verify_re:<ユーザー>(理由のモーダル)
 import { dc, send, editOriginal } from "../../lib/discord.js";
 import { json, reply, canManage } from "../../lib/interactions.js";
 import { str, modalValues } from "../../lib/ui.js";
 import { secureLog } from "../secure/store.js";
-import { loadVc, isReady } from "./config.js";
-import { revokeRoles } from "./grant.js";
+import { loadVc, isReady, REVERIFY_TEXT } from "./config.js";
+import { revokeRoles, isVerified } from "./grant.js";
+import { hashReady, hasPrint } from "./store.js";
 
 const pendKey = (gid, uid) => `verify:pend:${gid}:${uid}`; // web.js と同じ(承認待ちの目印)
 
@@ -39,36 +41,41 @@ export async function handleReverify(i, env, ctx) {
   const uid = i.data.custom_id.split(":")[1];
   if (!/^\d{15,25}$/.test(uid ?? "")) return reply("未対応の操作です。");
   const reason = str(modalValues(i).reason);
-  ctx.waitUntil(reverify(env, i.guild_id, uid, i.member.user, reason).then((msg) => editOriginal(i, msg), (e) => editOriginal(i, `⚠️ 失敗しました(${e.message})`)));
+  ctx.waitUntil(reverify(env, i.guild_id, uid, { by: i.member.user, reason }).then((msg) => editOriginal(i, msg), (e) => editOriginal(i, `⚠️ 失敗しました(${e.message})`)));
   return json({ type: 5, data: { flags: 64 } });
 }
 
-async function reverify(env, gid, uid, by, reason) {
-  const cfg = await loadVc(env, gid);
+// 認証用ロールを外して未認証ロールを付け、DM で再認証を頼み、ログに残す。結果の文を返す
+// o: { by: { id, username }(実行した人。自動なら bot), reason, auto?(自動のときのログのタイトルの補足), member?(取得済みなら取り直さない), guildName?, cfg? }
+async function reverify(env, gid, uid, o) {
+  const cfg = o.cfg ?? (await loadVc(env, gid));
   if (!isReady(cfg)) return "認証の設定がまだです。/secure panel の認証から設定してください。";
-  const mr = await dc(env, `/guilds/${gid}/members/${uid}`);
-  if (mr.status === 404) return "このサーバーにいないため、何もしませんでした。";
-  if (!mr.ok) return `⚠️ メンバー情報を取得できませんでした(${mr.status})。`;
-  const member = await mr.json();
+  let member = o.member;
+  if (!member) {
+    const mr = await dc(env, `/guilds/${gid}/members/${uid}`);
+    if (mr.status === 404) return "このサーバーにいないため、何もしませんでした。";
+    if (!mr.ok) return `⚠️ メンバー情報を取得できませんでした(${mr.status})。`;
+    member = await mr.json();
+  }
 
-  const r = await revokeRoles(env, gid, uid, member.roles, cfg, `/secure panel(認証): 再認証を求める (${by.username})`);
+  const r = await revokeRoles(env, gid, uid, member.roles, cfg, `/secure panel(認証): 再認証を求める (${o.by.username})`);
   if (r.failed.length && !r.removed.length && !r.added) {
     return `⚠️ ロールを変更できませんでした(${r.failed.map((x) => `<@&${x}>`).join(" ")})。botの「ロールの管理」権限と、botのロールの位置を確認してください。`;
   }
   // 承認待ち(Web認証のサブ垢の疑い)は消して、最初からやり直してもらう。拒否(ng)は残す
   if ((await env.KV.get(pendKey(gid, uid))) === "1") await env.KV.delete(pendKey(gid, uid)).catch(() => {});
 
-  const dmOk = await sendDm(env, gid, uid, cfg, reason);
+  const dmOk = await sendDm(env, gid, uid, cfg, o.reason, o.guildName);
   const roleLines = [
     r.removed.length ? `外したロール: ${r.removed.map((x) => `<@&${x}>`).join(" ")}` : null,
     r.added ? `付けたロール: <@&${cfg.unverifiedRole}>` : null,
     r.failed.length ? `⚠️ 変更できなかったロール: ${r.failed.map((x) => `<@&${x}>`).join(" ")}` : null,
   ].filter(Boolean);
   await secureLog(env, gid, {
-    title: "🔁 再認証を求めました",
+    title: `🔁 再認証を求めました${o.auto ? `(${o.auto})` : ""}`,
     description: [
-      `<@${uid}>(${uid})に、<@${by.id}> が再認証を求めました。`,
-      reason ? `理由: ${reason}` : null,
+      o.auto ? `<@${uid}>(${uid})に、自動で再認証を求めました。` : `<@${uid}>(${uid})に、<@${o.by.id}> が再認証を求めました。`,
+      o.reason ? `理由: ${o.reason}` : null,
       ...roleLines,
       dmOk ? "DM: 送りました" : "DM: 送れませんでした(DM を受け取らない設定など)",
     ]
@@ -87,9 +94,35 @@ async function reverify(env, gid, uid, by, reason) {
     .join("\n");
 }
 
-async function sendDm(env, gid, uid, cfg, reason) {
-  const g = await dc(env, `/guilds/${gid}`);
-  const name = g.ok ? (await g.json()).name : null;
+// ---------- 警告されたときの自動再認証(features/warn/core.js の issueWarning から) ----------
+// 方式が Web認証で、Web認証の記録(フィンガープリント)がない認証済みの人 = Web認証を入れる前に認証した人に、再認証を求める
+// 認証済みの人だけが対象なので、一度求めた人(ロールを外された人)には、続けて警告されても二度は送らない
+// 対象外なら null、求めたら { ok, text(結果の文) } を返す
+export async function autoReverify(env, gid, uid, { warningId, guildName } = {}) {
+  const cfg = await loadVc(env, gid);
+  if (!cfg.autoReverify || cfg.method !== "web" || !hashReady(env) || !isReady(cfg)) return null;
+  if (await hasPrint(env, gid, uid)) return null;
+  const mr = await dc(env, `/guilds/${gid}/members/${uid}`);
+  if (!mr.ok) return null; // サーバーにいない(処分で抜けた)など
+  const member = await mr.json();
+  if (member.user?.bot || !isVerified(member.roles, cfg)) return null;
+  const text = await reverify(env, gid, uid, {
+    cfg,
+    member,
+    guildName,
+    by: { id: env.DISCORD_APP_ID, username: "警告時の自動再認証" },
+    reason: `警告${warningId ? ` #${warningId}` : ""}を受けたため`,
+    auto: `自動・警告${warningId ? ` #${warningId}` : ""}`,
+  });
+  return { ok: text.startsWith("🔁"), text };
+}
+
+async function sendDm(env, gid, uid, cfg, reason, guildName) {
+  let name = guildName ?? null;
+  if (name == null) {
+    const g = await dc(env, `/guilds/${gid}`);
+    name = g.ok ? (await g.json()).name : null;
+  }
   const ch = await dc(env, "/users/@me/channels", { method: "POST", body: JSON.stringify({ recipient_id: uid }) });
   if (!ch.ok) return false;
   const post = cfg.posts?.[0];
@@ -101,7 +134,8 @@ async function sendDm(env, gid, uid, cfg, reason) {
           `${name ? `**${name}** ` : "サーバー"}の管理者から、もう一度認証するようお願いがありました。`,
           reason ? `理由: ${reason}` : null,
           "",
-          `認証が終わるまで、サーバーの一部のチャンネルが使えません。${post ? "下のボタンから認証パネルを開いて、" : "サーバーの認証チャンネルで、"}もう一度認証してください。`,
+          cfg.reverifyText || REVERIFY_TEXT,
+          post ? "下のボタンから認証パネルを開いてください。" : "サーバーの認証チャンネルで認証してください。",
         ]
           .filter((x) => x !== null)
           .join("\n")

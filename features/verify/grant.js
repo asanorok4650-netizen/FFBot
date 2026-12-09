@@ -6,11 +6,15 @@ const DAY = 24 * 60 * 60_000;
 const createdAt = (id) => Number((BigInt(id) >> 22n) + 1420070400000n);
 
 // 認証できないときは理由の文、できるなら null。member = { user: { id }, roles }(インタラクションの member、または GET /guilds/{id}/members/{user})
+// 認証済みか: 認証後のロールをすべて持ち、未認証ロールを持たない
+export function isVerified(roles, cfg) {
+  const has = new Set(roles ?? []);
+  return cfg.verifiedRoles.every((r) => has.has(r)) && !(cfg.unverifiedRole && has.has(cfg.unverifiedRole));
+}
+
 export function precheck(member, cfg) {
   if (!isReady(cfg)) return "認証の設定がまだ終わっていません。管理者に連絡してください。";
-  const roles = new Set(member.roles ?? []);
-  const done = cfg.verifiedRoles.every((r) => roles.has(r)) && !(cfg.unverifiedRole && roles.has(cfg.unverifiedRole));
-  if (done) return "すでに認証済みです。";
+  if (isVerified(member.roles, cfg)) return "すでに認証済みです。";
   if (cfg.minAgeDays > 0) {
     const age = Date.now() - createdAt(member.user.id);
     if (age < cfg.minAgeDays * DAY) {
