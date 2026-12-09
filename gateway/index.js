@@ -80,7 +80,8 @@ async function requestCatchup(reason) {
 // Workerの /internal/targets から取る。まだ取れていない間(null)は絞らず全部転送する(取りこぼさないため)
 // 設定を変えたときは、Workerが /refresh を呼んで、すぐに取り直させる(/bump /rr、/secure panel の認証・ハニーポット・Botグループ)
 // bumpだけは、弾く前に(60秒に1回まで)取り直して判定し直す(bump botの成功メッセージは数が少ないので、取り直しても負担にならない)
-const REFRESH_MS = 5 * 60_000;
+// 定期の取り直しは、/refresh の合図が届かなかったときの予備なので15分おき(Workerへの呼び出しを減らす。Renderのスリープ防止は、Workerからの /health へのpingが別に行う)
+const REFRESH_MS = 15 * 60_000;
 const MISS_REFRESH_MS = 60_000;
 let targets = null; // { [guildId]: { channelId, botIds } }
 let rrMessages = null; // Set<message_id>: リアクションロールを割り当てたメッセージ

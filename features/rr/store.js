@@ -148,10 +148,12 @@ export async function patchSession(env, mid, patch) {
 }
 
 // ---- 同じ人の処理を1件ずつにする目印 ----
-// 取れた(=自分の番)ときだけ true。取れなければ待って取り直し、それでも駄目なら false。
+// 取れた(=自分の番)ときだけ true。取れなければ待って取り直し、合計 maxWaitMs 待っても駄目なら false。
+// 待つ間隔は 100ms から倍々に延ばして 1秒で止める(連打のときに D1 へ書き込む回数を減らす。150msおきだと最大40回、これだと最大10回ほど)。
 // 落ちても詰まらないよう、取ってから leaseMs たったものは別の呼び出しが取り直せる
-export async function acquireLock(env, key, { leaseMs = 15_000, tries = 40, waitMs = 150 } = {}) {
-  for (let n = 0; n < tries; n++) {
+export async function acquireLock(env, key, { leaseMs = 15_000, maxWaitMs = 6_000 } = {}) {
+  let waited = 0;
+  for (let wait = 100; ; wait = Math.min(wait * 2, 1_000)) {
     const now = Date.now();
     const r = await env.DB.prepare(
       "INSERT INTO rr_lock (lock_key, until) VALUES (?1, ?2) ON CONFLICT (lock_key) DO UPDATE SET until = ?2 WHERE until < ?3"
@@ -159,9 +161,10 @@ export async function acquireLock(env, key, { leaseMs = 15_000, tries = 40, wait
       .bind(key, now + leaseMs, now)
       .run();
     if (r.meta.changes === 1) return true;
-    await new Promise((res) => setTimeout(res, waitMs));
+    if (waited >= maxWaitMs) return false;
+    await new Promise((res) => setTimeout(res, wait));
+    waited += wait;
   }
-  return false;
 }
 
 export const releaseLock = (env, key) => env.DB.prepare("DELETE FROM rr_lock WHERE lock_key = ?").bind(key).run();
