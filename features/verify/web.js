@@ -1,6 +1,7 @@
 // 認証の Web認証(サブ垢対策)。認証パネルのボタン → 本人だけに見えるリンク → Worker のページ(/v/<token>)で認証する
 //   ・ページで、ブラウザに保存するランダムな端末ID(localStorage と Cookie)と、ブラウザのフィンガープリントを作って送る
 //   ・Worker 側で IP(CF-Connecting-IP)と request.cf(Tor は国コード T1、VPN はデータセンターの ASN で推測)を見る
+//   ・ブラウザのタイムゾーンと、Cloudflare が IP から推定したタイムゾーン(cf.timezone)の時差が違えば、VPN の可能性としてログに出す(保存しない)
 //   ・端末ID・フィンガープリント・IP は、サーバーごとに別の値になる HMAC にしてから照合・保存する(store.js。生の値は保存しない)
 //   ・端末IDの一致、またはフィンガープリントとIPの両方の一致 → サブ垢の疑い。認証を保留し、セキュリティログの ✅承認 / ❌拒否 で決める
 //     (同じ機種の端末はフィンガープリントが同じになりやすいので、フィンガープリントだけ・IPだけの一致はログに参考として出すだけ)
@@ -59,11 +60,33 @@ function networkOf(req) {
   return { tor, vpn: !tor && VPN_ASNS.has(Number(cf.asn)), asn: cf.asn, org: cf.asOrganization };
 }
 
+// タイムゾーンの食い違い。名前ではなく今の UTC からのずれで比べる(別名や、同じ時差の隣の地域は一致とみなす)
+// 違えばログに出す文、同じ・比べられないなら null。判定には使わず、ログの参考にするだけ(海外旅行中なども食い違う)
+const TZ_RE = /^[A-Za-z0-9_+\-\/]{1,64}$/;
+function utcOffset(tz, now) {
+  if (typeof tz !== "string" || !TZ_RE.test(tz)) return null;
+  try {
+    const name = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "longOffset" }).formatToParts(now).find((p) => p.type === "timeZoneName")?.value ?? "";
+    if (name === "GMT") return 0;
+    const m = name.match(/^GMT([+-])(\d{1,2})(?::(\d{2}))?$/);
+    return m ? (m[1] === "-" ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3] ?? 0)) : null;
+  } catch {
+    return null; // 存在しないタイムゾーン
+  }
+}
+const offsetText = (min) => `UTC${min < 0 ? "-" : "+"}${Math.floor(Math.abs(min) / 60)}${Math.abs(min) % 60 ? `:${String(Math.abs(min) % 60).padStart(2, "0")}` : ""}`;
+export function tzNote(browserTz, cfTz, now = new Date()) {
+  const a = utcOffset(browserTz, now);
+  const b = utcOffset(cfTz, now);
+  if (a === null || b === null || a === b) return null;
+  return `タイムゾーンの不一致: ブラウザ ${browserTz}(${offsetText(a)})/ 接続元の推定 ${cfTz}(${offsetText(b)})。VPN の可能性(海外旅行中などでも起きる)`;
+}
+
 const res = (state, message) => ({ state, message });
 const kindsText = (kinds) => ["d", "f", "i"].filter((k) => kinds.has(k)).map((k) => KIND_NAMES[k]).join("・");
 
 // ---------- 判定(ページの「同意して認証」から) ----------
-// body = { d: 端末ID(32桁の16進数), f: フィンガープリント(64桁の16進数) }
+// body = { d: 端末ID(32桁の16進数), f: フィンガープリント(64桁の16進数), z: ブラウザのタイムゾーン(比べるだけで保存しない) }
 // 戻り値: { state: ok / pending / rejected / blocked / error, message }
 export async function verifyWeb(env, req, gid, uid, body) {
   if (!hashReady(env)) return res("error", "Web認証の準備ができていません。管理者に連絡してください。");
@@ -99,6 +122,8 @@ export async function verifyWeb(env, req, gid, uid, body) {
     }
     netNotes.push(`接続元: ${via}`);
   }
+  const tz = tzNote(body.z, req.cf?.timezone);
+  if (tz) netNotes.push(tz);
 
   // 照合してから記録する(拒否された人のサブ垢も、あとで見つけられるように)
   const ip = ipKey(req.headers.get("CF-Connecting-IP"));
@@ -252,7 +277,7 @@ function renderPage(t, nonce) {
 <ul>
 <li>この端末・ブラウザに保存するランダムなID</li>
 <li>ブラウザの特徴(画面の大きさ・タイムゾーン・描画の特徴など)から作った値</li>
-<li>IPアドレスと、接続元のネットワーク(Tor・VPN かどうか)</li>
+<li>IPアドレスと、接続元のネットワーク(Tor・VPN かどうか。ブラウザのタイムゾーンと接続元の地域が合っているか)</li>
 </ul>
 <p class="note">これらはそのまま保存せず、このサーバー専用の値(ハッシュ)にしてから保存し、${RETENTION_DAYS}日で消します。ほかのサーバーの記録とは結びつきません。詳しくは <a href="/privacy" target="_blank" rel="noopener">プライバシーポリシー</a> をご覧ください。認証すると、<a href="/terms" target="_blank" rel="noopener">利用規約</a> に同意したものとみなします。</p>
 <button id="go">同意して認証する</button>
@@ -300,7 +325,7 @@ const go=document.getElementById("go"),out=document.getElementById("out");
 function show(r){out.hidden=false;out.className="msg "+r.state;out.textContent=r.message;go.hidden=r.state!=="error";go.disabled=false;go.textContent="もう一度試す"}
 go.addEventListener("click",async()=>{
   go.disabled=true;go.textContent="確認しています…";
-  try{const r=await fetch(location.pathname,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({d:deviceId(),f:await fingerprint()})});
+  try{const r=await fetch(location.pathname,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({d:deviceId(),f:await fingerprint(),z:Intl.DateTimeFormat().resolvedOptions().timeZone})});
     show(await r.json());}catch(e){show({state:"error",message:"通信に失敗しました。もう一度お試しください。"})}
 });
 </script>`
