@@ -10,12 +10,10 @@ import { loadHc, channelIndex, actionOf, actionName, warningMessage } from "./co
 import { addCaught } from "./store.js";
 import { issueWarning } from "../warn/core.js";
 import { handlePanel } from "./panel.js";
+import { isStaff } from "../../lib/roles.js";
 
 export const prefix = "honeypot_";
 export const key = "honeypot"; // /internal/targets での名前(command がないため)
-
-const ADMIN = 1n << 3n;
-const MANAGE_GUILD = 1n << 5n;
 
 // Gateway(Render)が転送前の絞り込みに使う一覧: { channelIds: [...] }
 export async function gatewayTargets(env) {
@@ -25,15 +23,6 @@ export async function gatewayTargets(env) {
 export async function handleComponent(i, env, ctx) {
   if (!i.guild_id) return reply("サーバーの中で使ってください。");
   return handlePanel(i, env, ctx);
-}
-
-// 管理者・「サーバーの管理」を持つ人・オーナーか(サーバー情報にロール一覧とオーナーIDが両方入っている)
-function isStaff(guild, uid, roleIds) {
-  if (guild.owner_id === uid) return true;
-  const roles = new Map((guild.roles ?? []).map((r) => [r.id, BigInt(r.permissions)]));
-  let p = roles.get(guild.id) ?? 0n;
-  for (const id of roleIds) p |= roles.get(id) ?? 0n;
-  return (p & (ADMIN | MANAGE_GUILD)) !== 0n;
 }
 
 // 監査ログの理由(チャンネル名を取るとDiscord APIを1回余分に使うので、IDにする)

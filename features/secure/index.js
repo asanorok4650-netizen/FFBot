@@ -16,6 +16,7 @@ import { honeypotPanel, honeypotSummary, setupHoneypot } from "../honeypot/panel
 import { permscanPanel, permscanSummary } from "../permscan/panel.js";
 import { botgroupPanel, botgroupSummary, setupBotgroup } from "../botgroup/panel.js";
 import { warnPanel, warnSummary } from "../warn/panel.js";
+import { heatPanel, heatSummary } from "../heat/panel.js";
 
 export { command } from "./command.js";
 export const prefix = "sc:";
@@ -87,6 +88,15 @@ const MODULES = [
     summary: warnSummary,
     open: (env, gid, note) => warnPanel(env, gid, note),
     // 導入作業はいらない(setup なし)。/warn はすぐ使える
+  },
+  {
+    key: "heat",
+    name: "荒らし対策",
+    emoji: "🔥",
+    description: "投稿ごとに Heat がたまり、超えたら自動で処罰(連投・同じ内容・メンション・広告・危険なリンクなど)",
+    summary: heatSummary,
+    open: (env, gid, note) => heatPanel(env, gid, note),
+    // 導入作業はいらない(setup なし)。パネルでオンにする
   },
 ];
 // 準備中のモジュール(一覧に表示だけする)。例: { emoji: "🧪", name: "名前", text: "説明" }
