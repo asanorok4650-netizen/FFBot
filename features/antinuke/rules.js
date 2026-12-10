@@ -27,6 +27,7 @@ export const A = {
 };
 
 // 監視する操作の種類と、既定のしきい値(同じ人が window 秒以内にこの件数)。count 0 は監視しない
+// byChannel: 件数ではなく、変えられたチャンネルの数で数える(1つのチャンネルで複数のロールの上書きを変えても1つ)
 export const KINDS = {
   chDel: { label: "チャンネルの削除", count: 3 },
   chNew: { label: "チャンネルの作成", count: 6 },
@@ -38,7 +39,17 @@ export const KINDS = {
   danger: { label: "危険な権限の付与", count: 1 },
   botAdd: { label: "bot の追加", count: 1 },
   guild: { label: "サーバー設定の変更", count: 1 },
+  ow: { label: "チャンネルの権限の変更", count: 10, byChannel: true },
 };
+// 数の単位(表示用)
+export const unitOf = (kind) => (KINDS[kind]?.byChannel ? "チャンネル" : "件");
+// 数える単位がチャンネルの種類
+export const BY_CHANNEL = new Set(Object.keys(KINDS).filter((k) => KINDS[k].byChannel));
+// 操作の一覧 [{ kinds, target }] で、その種類が何件(byChannel ならいくつのチャンネル)か
+export function countOf(acts, kind) {
+  const hit = acts.filter((x) => x.kinds?.includes(kind));
+  return BY_CHANNEL.has(kind) ? new Set(hit.map((x) => x.target)).size : hit.length;
+}
 export const DEFAULT_WINDOW = 60; // 秒
 // 1件の事件で保存する操作の上限(D1 の書き込みを抑える)。Gateway もこれを超えたら NUKE_MORE を送らない
 export const MAX_ACTIONS = 300;
@@ -115,8 +126,23 @@ export function kindsOf(e, rolePerms = () => null, q = {}) {
     case A.GUILD_UPDATE:
       add("guild");
       break;
+    case A.OVERWRITE_CREATE:
+    case A.OVERWRITE_UPDATE:
+    case A.OVERWRITE_DELETE:
+      add("ow"); // 対象(target_id)はチャンネル。チャンネルの数で数える
+      break;
   }
   return out;
+}
+
+// FFBot が人の代わりに行った権限の上書きの変更(/channelrole・/permsim のパネル)なら、その人のID。ほかは null
+// 監査ログの理由の末尾が「(<ユーザー名>, <ユーザーID>)」(features/channelrole/core.js applyMode)。
+// FFBot が操作した件の理由は FFBot しか付けられないので、ほかの人が別人のせいにすることはできない(呼び出し側で、操作した人が FFBot のときだけ使う)
+const BEHALF_RE = /^\/(?:channelrole|permsim) \S+ \(.*, (\d{15,25})\)$/s;
+export function onBehalfOf(e) {
+  const t = Number(e?.action_type);
+  if (t !== A.OVERWRITE_CREATE && t !== A.OVERWRITE_UPDATE && t !== A.OVERWRITE_DELETE) return null;
+  return BEHALF_RE.exec(String(e?.reason ?? ""))?.[1] ?? null;
 }
 
 // 隔離を勝手に解く操作か: 隔離中の人にロールを付ける・隔離ロールを外す・タイムアウトを解く / 隔離ロールの権限を変える・消す / FFBot のロールの権限を減らす

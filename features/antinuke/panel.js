@@ -14,7 +14,7 @@ import { direct } from "../../lib/memo.js";
 import { dc } from "../../lib/discord.js";
 import { pokeGateway } from "../../lib/gateway.js";
 import { loadAn, saveAn, countsOf, MAX_TRUSTED, WINDOW_RANGE, COUNT_RANGE, TIMEOUTS, timeoutLabel } from "./config.js";
-import { KINDS } from "./rules.js";
+import { KINDS, unitOf } from "./rules.js";
 import { createQuarantineRole, applyQuarantineRole } from "./quarantine.js";
 
 const NO_PERM = "Anti-Nuke の設定は、サーバーのオーナーと「信頼するユーザー」だけが変更できます(乗っ取られた管理者アカウントにオフにされないようにするため)。";
@@ -23,9 +23,10 @@ const NOTE =
 
 const FORMS = {
   1: { title: "件数 (1)", fields: [["chDel"], ["chNew"], ["roleDel"], ["roleNew"], ["ban"]] },
-  2: { title: "件数 (2)・時間", fields: [["kick"], ["webhook"], ["danger"], ["botAdd", "guild"], ["window"]] },
+  2: { title: "件数 (2)・時間", fields: [["kick"], ["webhook", "ow"], ["danger"], ["botAdd", "guild"], ["window"]] },
 };
-const fieldLabel = (keys) => (keys[0] === "window" ? `数える時間(秒。${WINDOW_RANGE[0]}〜${WINDOW_RANGE[1]})` : keys.map((k) => KINDS[k].label).join(" / "));
+const fieldLabel = (keys) =>
+  keys[0] === "window" ? `数える時間(秒。${WINDOW_RANGE[0]}〜${WINDOW_RANGE[1]})` : keys.map((k) => `${KINDS[k].label}${KINDS[k].byChannel ? "(チャンネル数)" : ""}`).join(" / ");
 
 const button = (custom_id, text, style = 2) => ({ type: 2, style, custom_id, label: text });
 
@@ -75,7 +76,7 @@ export async function antinukePanel(env, gid, note = "", { user, g, cfg: c } = {
     `**状態:** ${cfg.enabled ? "オン" : "オフ"}`,
     `**信頼するユーザー:** ${cfg.trusted.length ? cfg.trusted.map((id) => `<@${id}>`).join(" ") : "なし"}(オーナー <@${owner}> は常に信頼。変えられるのはオーナーだけ)`,
     `**監視する操作(同じ人が ${cfg.window}秒以内に):**`,
-    ...Object.entries(KINDS).map(([k, d]) => `${counts[k] ? "✅" : "⬜"} ${d.label}${counts[k] ? `: ${counts[k]}件` : ""}`),
+    ...Object.entries(KINDS).map(([k, d]) => `${counts[k] ? "✅" : "⬜"} ${d.label}${counts[k] ? `: ${counts[k]}${unitOf(k)}` : ""}`),
     `**隔離する操作:** ${cfg.qkinds.filter((k) => KINDS[k]).map((k) => KINDS[k].label).join("・") || "なし(ログだけ)"}(隔離の解除は常に隔離)`,
     `**隔離:** ${cfg.qRoleId ? `<@&${cfg.qRoleId}>` : "⚠️ 隔離ロールがありません(ロールを外すだけ。⚙️ 隔離と通知 で作れます)"} / タイムアウト ${timeoutLabel(cfg.timeoutSec)}`,
     `**ログ:** ${cfg.logChannelId ? `<#${cfg.logChannelId}>` : "セキュリティログ"} / **オーナーへの DM:** ${cfg.ownerDm ? "送る" : "送らない(隔離しきれなかったときだけ送る)"}`,
