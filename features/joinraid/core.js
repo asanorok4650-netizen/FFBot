@@ -4,6 +4,8 @@
 //                    Discord APIは 送信1 + 招待の一時停止2。すでに対応中なら JOIN_RAID_MORE と同じく追記する
 //   JOIN_RAID_MORE → ログのメッセージに参加者を追記する(読んで書き直すので2回)。参加者のIDは保存しない
 // ログのボタン(管理者のみ): jr_b:end(対応を終えて元に戻す)/ jr_b:invites・jr_b:verify(ログだけのときに、あとから対応する)
+//   終えるときは押されたログをそのまま使う(読み直さない)。認証パネルの一時停止は Discord API を使わず、その場でログを書き換えて応答する
+// 行った対応も追記するログもないレイドは、KV に書かない
 import { dc, send, editOriginal } from "../../lib/discord.js";
 import { json, reply, isAdmin } from "../../lib/interactions.js";
 import { loadSecure } from "../secure/store.js";
@@ -30,8 +32,7 @@ async function apply(env, gid, kind, until, who) {
   return "";
 }
 
-function buttons(did, ended = false) {
-  if (ended) return [];
+function buttons(did) {
   return [
     {
       type: 1,
@@ -74,7 +75,8 @@ export async function handleRaid(event, env) {
   if (!ID.test(gid ?? "")) return;
   const cfg = await loadJr(env, gid);
   if (!cfg.enabled) return;
-  if (await loadActive(env, gid)) return handleMore(event, env); // すでに対応中(Gateway の再起動のあとなど)
+  const active = await loadActive(env, gid);
+  if (active) return handleMore(event, env, active); // すでに対応中(Gateway の再起動のあとなど)
 
   const at = Date.now();
   const until = at + cfg.durationMin * 60_000;
@@ -113,14 +115,16 @@ export async function handleRaid(event, env) {
     if (r?.ok) log = { c: ch, m: (await r.json()).id };
     else console.warn(`joinraid: guild ${gid} のログを送れませんでした (${r?.status ?? "エラー"})`);
   }
-  await saveActive(env, gid, { at, until, did, log });
+  // 行った対応も追記するログもなければ、覚えておくことがない(KV に書かない)
+  if (did.length || log) await saveActive(env, gid, { at, until, did, log });
 }
 
 // event: { type: "JOIN_RAID_MORE", guild_id, users: [参加者 最大25], count(この間の参加の数) }
-export async function handleMore(event, env) {
+// active: 読み込み済みの対応中の状態(handleRaid から)
+export async function handleMore(event, env, active = null) {
   const gid = event.guild_id;
   if (!ID.test(gid ?? "")) return;
-  const a = await loadActive(env, gid);
+  const a = active ?? (await loadActive(env, gid));
   if (!a?.log) return;
   const users = ids(event.users).slice(0, 25);
   const count = Math.max(users.length, Math.round(Number(event.count) || 0));
@@ -137,7 +141,8 @@ export async function handleMore(event, env) {
 }
 
 // 対応を終えて元に戻す(パネル・ログのボタン)。終えたら文を返す
-export async function endRaid(env, gid, who) {
+// logMsg: ログのボタンから呼ぶときの、そのログのメッセージ(読み直さずに済む)
+export async function endRaid(env, gid, who, logMsg = null) {
   const a = await loadActive(env, gid);
   if (!a) return "いまは対応中ではありません(時間がたって、すでに終わっています)。";
   await clearActive(env, gid);
@@ -148,9 +153,9 @@ export async function endRaid(env, gid, who) {
   }
   if (a.did.includes("verify")) notes.push("認証パネルを再開しました。");
   if (a.log) {
-    const mr = await dc(env, `/channels/${a.log.c}/messages/${a.log.m}`);
-    if (mr.ok) {
-      const [main, list] = (await mr.json()).embeds ?? [];
+    const mr = logMsg?.id === a.log.m ? null : await dc(env, `/channels/${a.log.c}/messages/${a.log.m}`);
+    if (!mr || mr.ok) {
+      const [main, list] = (mr ? await mr.json() : logMsg).embeds ?? [];
       if (main)
         await dc(env, `/channels/${a.log.c}/messages/${a.log.m}`, {
           method: "PATCH",
@@ -168,24 +173,34 @@ export async function handleLogButton(i, env, ctx) {
   const kind = i.data.custom_id.slice("jr_b:".length);
   const who = i.member.user.username;
   if (kind === "end") {
-    ctx.waitUntil(endRaid(env, gid, who).then((msg) => editOriginal(i, msg), (e) => editOriginal(i, `⚠️ 失敗しました(${e.message})`)));
+    ctx.waitUntil(endRaid(env, gid, who, i.message).then((msg) => editOriginal(i, msg), (e) => editOriginal(i, `⚠️ 失敗しました(${e.message})`)));
     return json({ type: 5, data: { flags: 64 } });
   }
   if (!responseOf(kind)) return reply("未対応の操作です。");
   const a = await loadActive(env, gid);
   if (!a) return reply("いまは対応中ではありません(時間がたって、すでに終わっています)。");
   if (a.did.includes(kind)) return reply("すでに行っています。");
+  // ログのメッセージの「対応」の行に足し、ボタンを付け直した内容
+  const updated = (r) => {
+    const embeds = i.message.embeds ?? [];
+    const main = embeds[0];
+    if (main) main.description = main.description.replace(/^\*\*対応:\*\* (.*)$/m, (_, cur) => `**対応:** ${cur === LOG_ONLY ? "" : `${cur} / `}${r}(${who})`);
+    return { embeds, components: buttons(a.did), allowed_mentions: { parse: [] } };
+  };
+  const done = async (r) => {
+    if (!r.startsWith("⚠️")) {
+      a.did.push(kind);
+      await saveActive(env, gid, a);
+    }
+    return updated(r);
+  };
+  // 認証パネルの一時停止は KV に書くだけなので、その場でメッセージを書き換えて応答する(Discord APIを使わない)
+  if (kind === "verify") return json({ type: 7, data: await done(await apply(env, gid, kind, a.until, who)) });
+  // 招待の一時停止は Discord APIを2回使うので、先に応答してから行う
   ctx.waitUntil(
     (async () => {
-      const r = await apply(env, gid, kind, a.until, who);
-      if (!r.startsWith("⚠️")) {
-        a.did.push(kind);
-        await saveActive(env, gid, a);
-      }
-      const msg = i.message;
-      const main = msg.embeds?.[0];
-      if (main) main.description = main.description.replace(/^\*\*対応:\*\* (.*)$/m, (_, cur) => `**対応:** ${cur === LOG_ONLY ? "" : `${cur} / `}${r}(${who})`);
-      await dc(env, `/channels/${msg.channel_id}/messages/${msg.id}`, { method: "PATCH", body: JSON.stringify({ embeds: msg.embeds, components: buttons(a.did), allowed_mentions: { parse: [] } }) });
+      const body = await done(await apply(env, gid, kind, a.until, who));
+      await dc(env, `/channels/${i.message.channel_id}/messages/${i.message.id}`, { method: "PATCH", body: JSON.stringify(body) });
     })()
   );
   return json({ type: 6 });

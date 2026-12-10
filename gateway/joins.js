@@ -3,7 +3,7 @@
 //   Join Gate: 条件に当てはまった人を5秒ためて、JOIN_GATE で最大25人ずつ送る(ログ・処罰は Worker)
 //   Anti-Join Raid: Heat がラインを超えたら JOIN_RAID(直近の参加者 最大25人)。その後の参加は10秒ごとに JOIN_RAID_MORE でまとめて送る
 //     Heat がラインの半分を下回り、送り残しがなくなったら、レイドの見張りを終える(Worker 側の対応は、管理者が選んだ時間で終わる)
-//   ふだんとの比較(3σ法。rules.js baseline / spikeOf): 1分ごとの参加の数をサーバーごとに6時間ぶん持ち、直近60秒の参加がふだんより飛び抜けて多い間は、参加ごとに追加で加点する
+//   ふだんとの比較(3σ法。rules.js baseline / spikeOf。オンのサーバーだけ): 1分ごとの参加の数をサーバーごとに6時間ぶん持ち、直近60秒の参加がふだんより飛び抜けて多い間は、参加ごとに追加で加点する
 // 再起動(毎日のデプロイなど)で Heat は0に戻る
 import { gateFailures, raidPoints, raidValues, decayedHeat, skeleton, createdAt, ageDays, RECENT_MS, RECENT_MAX, BASE_MIN, baseline, spikeOf, ofBase, minJoins } from "../features/joingate/rules.js";
 
@@ -50,7 +50,7 @@ export function createJoins({ send, guilds, now = Date.now, setTimer = setTimeou
       raid.timer = null;
       if (raid.pending.length) {
         const users = raid.pending.splice(0);
-        await send({ type: "JOIN_RAID_MORE", guild_id: gid, users: users.slice(0, BATCH), count: users.length, heat: Math.round(st.heat) });
+        await send({ type: "JOIN_RAID_MORE", guild_id: gid, users: users.slice(0, BATCH), count: users.length });
       }
       endIfQuiet(gid, st);
     }, moreWaitMs);
@@ -85,12 +85,13 @@ export function createJoins({ send, guilds, now = Date.now, setTimer = setTimeou
     while (st.times.length && t - st.times[0] >= RECENT_MS) st.times.shift();
     st.times.push(t);
     const nowMin = Math.floor(t / 60_000);
-    const h = histOf(gid, nowMin);
     const useBase = g.r.s !== false;
-    const base = useBase ? baseline(h.counts, h.since, nowMin) : { ready: false, partial: false, mean: 0, sd: 0 };
+    // ふだんとの比較がオフなら、ふだんの記録は持たない
+    const h = useBase ? histOf(gid, nowMin) : null;
+    const base = h ? baseline(h.counts, h.since, nowMin) : { ready: false, partial: false, mean: 0, sd: 0 };
     const sp = spikeOf(st.times.length, base, v.sigma);
     // ふだんより多い間は記録しない
-    if (!sp.spike) h.counts.set(nowMin, (h.counts.get(nowMin) ?? 0) + 1);
+    if (h && !sp.spike) h.counts.set(nowMin, (h.counts.get(nowMin) ?? 0) + 1);
     st.base = { mean: base.mean, sd: base.sd, ready: base.ready, cur: st.times.length, z: sp.z };
     // 参加の多いサーバーで、ふだんの参加だけで Heat がたまらないよう、ふだんの分(1分あたり平均 × 基本点)を減る速さに足す
     st.extra = base.partial ? ofBase(base, v) : 0;
@@ -155,9 +156,10 @@ export function createJoins({ send, guilds, now = Date.now, setTimer = setTimeou
     // ふだんの記録: 6時間より古い分を消す。オフにしたサーバーは記録ごと消す
     const nowMin = Math.floor(t / 60_000);
     const old = nowMin - BASE_MIN;
-    for (const [gid, g] of Object.entries(all)) if (g.r) histOf(gid, nowMin); // 参加がなくても、オンにしたときから「0人の分」を数え始める
+    const useBase = (g) => g?.r && g.r.s !== false;
+    for (const [gid, g] of Object.entries(all)) if (useBase(g)) histOf(gid, nowMin); // 参加がなくても、オンにしたときから「0人の分」を数え始める
     for (const [gid, h] of hist) {
-      if (!all[gid]?.r) hist.delete(gid);
+      if (!useBase(all[gid])) hist.delete(gid);
       else for (const m of h.counts.keys()) if (m < old) h.counts.delete(m);
     }
   }

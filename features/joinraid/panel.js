@@ -111,7 +111,8 @@ export async function handlePanel(i, env, ctx) {
   const cfg = await loadJr(env, gid);
   const main = async (patch, note = "") => {
     const next = patch ? { ...cfg, ...patch } : cfg;
-    if (patch && (await saveJr(env, gid, next))) ctx.waitUntil(pokeGateway(env)); // Gateway にすぐ取り直してもらう
+    // 値が変わったときだけ保存する(KV の書き込みを減らす)。Gateway に渡す内容が変わったら、すぐ取り直してもらう
+    if (patch && JSON.stringify(next) !== JSON.stringify(cfg) && (await saveJr(env, gid, next))) ctx.waitUntil(pokeGateway(env));
     return json({ type: 7, data: await joinraidPanel(env, gid, note, next) });
   };
 
