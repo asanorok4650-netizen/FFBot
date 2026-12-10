@@ -3,7 +3,8 @@
 // パネルの部品:
 //   1. ハニーポットのチャンネル(最大5)  2. 処分  3. 処分しないロール(最大10)
 //   4. [DM: オン/オフ] [投稿: 削除/残す] [カウンター: オン/オフ]
-//   5. [✏️ 警告文] [📌 警告文を投稿・更新] [🔒 チャンネルの権限] [← 一覧に戻る]
+//   5. [✏️ 警告文] [📌 警告文を投稿・更新] [🔒 チャンネルの権限] [🎭 偽装] [← 一覧に戻る]
+// 偽装の画面(honeypot_p:decoy): [名前の変更: オン/オフ] [投稿: オン/オフ] [🔄 今すぐ名前を変える] / 投稿の頻度 / [← ハニーポット]
 // 警告文を投稿するときに、チャンネルの権限も自動設定する(誰でも自由に書き込める。config.js channelRules)
 // 警告文は投稿したメッセージIDを D1 に覚えておき、文面・処分・カウンターを変えたら、そのメッセージを書き換える
 import { dc, send, editOriginal } from "../../lib/discord.js";
@@ -12,13 +13,18 @@ import { label, textInput, modalValues, str, noteEmbed } from "../../lib/ui.js";
 import { direct } from "../../lib/memo.js";
 import { pokeGateway } from "../../lib/gateway.js";
 import { applyRules, rulesNote, toOverwrites } from "../../lib/special.js";
-import { loadHc, saveHc, ACTIONS, actionOf, warningMessage, channelRules, RULES_TEXT, MAX_CHANNELS } from "./config.js";
+import { loadHc, saveHc, ACTIONS, actionOf, warningMessage, channelRules, RULES_TEXT, MAX_CHANNELS, DECOY_FREQS, freqOf } from "./config.js";
 import { getPosts, setPost } from "./store.js";
+import { decoyName, rename, renameMinute, chatMinutes, jst } from "./decoy.js";
 
 const NO_PERM = "この操作には「管理者」権限が必要です。";
 const C = (ids) => ids.map((id) => `<#${id}>`).join(" ");
 const GATEWAY_NOTE = "ハニーポットは Gateway(Render)が動いている間だけ働きます(`/gateway check` で確認できます)。";
 const NO_D1 = "⚠️ D1のマイグレーション(migrations/006-honeypot.sql)が未適用のため、カウンターと警告文の書き換えが使えません。";
+const button = (custom_id, text, style = 2, disabled = false) => ({ type: 2, style, custom_id, label: text, disabled });
+const toggle = (custom_id, text, on) => button(custom_id, text, on ? 1 : 2);
+const decoySummary = (cfg) =>
+  [cfg.decoyRename ? "名前を毎日変える" : "", cfg.decoyChat ? `投稿 ${freqOf(cfg.decoyFreq).label}` : ""].filter(Boolean).join(" / ") || "オフ";
 
 // /secure panel の一覧に出す1行
 export async function honeypotSummary(env, gid, once = direct) {
@@ -41,14 +47,13 @@ export async function honeypotPanel(env, gid, note = "") {
     `**処分の前のDM:** ${cfg.dm ? "送る" : "送らない"}`,
     `**チャンネルの権限:** ${RULES_TEXT}(警告文を投稿するときに設定)`,
     `**カウンター:** ${cfg.counter ? "表示する" : "表示しない"}${caught === null ? "" : `(これまでに捕まえた数: ${caught})`}`,
+    `**偽装:** ${decoySummary(cfg)}(「🎭 偽装」で設定)`,
     ...(unposted.length ? ["", `📌 警告文をまだ投稿していないチャンネル: ${C(unposted)}`] : []),
     "",
     `※ ${GATEWAY_NOTE}`,
     ...(posts ? [] : [NO_D1]),
   ];
   const preview = warningMessage(cfg, caught ?? 0);
-  const button = (custom_id, text, style = 2, disabled = false) => ({ type: 2, style, custom_id, label: text, disabled });
-  const toggle = (custom_id, text, on) => button(custom_id, text, on ? 1 : 2);
   return {
     embeds: [
       {
@@ -106,9 +111,52 @@ export async function honeypotPanel(env, gid, note = "") {
           button("honeypot_p:edit", "✏️ 警告文"),
           button("honeypot_p:post", "📌 警告文を投稿・更新", 2, !cfg.channels.length),
           button("honeypot_p:perms", "🔒 チャンネルの権限", 2, !cfg.channels.length),
+          button("honeypot_p:decoy", "🎭 偽装"),
           button("sc:home", "← 一覧に戻る"),
         ],
       },
+    ],
+    allowed_mentions: { parse: [] },
+  };
+}
+
+// ---------- 偽装の画面 ----------
+const hm = (min) => `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}`;
+
+export async function decoyPanel(env, gid, note = "", cfg = null) {
+  cfg ??= await loadHc(env, gid);
+  const { day, min } = jst();
+  // 今日の予定(時刻はチャンネルと日付で決まる)。過ぎたものは表示しない
+  const plan = cfg.channels.map((id) => {
+    const r = renameMinute(id, day);
+    const c = chatMinutes(id, day, freqOf(cfg.decoyFreq).n).filter((m) => m > min).sort((a, b) => a - b);
+    return `<#${id}>: ${[cfg.decoyRename ? `名前の変更 ${r > min ? hm(r) : "済み"}` : "", cfg.decoyChat ? `投稿 ${c.length ? c.map(hm).join("・") : "今日はもうなし"}` : ""].filter(Boolean).join(" / ") || "—"}`;
+  });
+  const lines = [
+    "ハニーポットのチャンネルを、ふつうに使われているチャンネルに見せかけます。",
+    `**名前の変更:** ${cfg.decoyRename ? "オン" : "オフ"} — 1日1回、よくあるチャンネル名(例: 💬｜雑談、🎮ゲーム募集)に変えます`,
+    `**投稿:** ${cfg.decoyChat ? `オン(${freqOf(cfg.decoyFreq).label})` : "オフ"} — 短い文を送り、数秒後に消します(通知は出しません)`,
+    "",
+    ...(cfg.channels.length && (cfg.decoyRename || cfg.decoyChat) ? ["**今日の予定(日本時間):**", ...plan, ""] : []),
+    "⚠️ 名前がふつうのチャンネルらしくなるほど、メンバーがうっかり書き込む可能性も上がります。警告文とチャンネルの説明(トピック)は消さないでください。",
+    "※ 名前の変更には、botの「チャンネルの管理」権限が必要です。",
+  ];
+  return {
+    embeds: [{ title: "🎭 ハニーポット: 偽装", description: lines.join("\n").slice(0, 4000), color: 0xf0b232 }, ...noteEmbed(note)],
+    components: [
+      {
+        type: 1,
+        components: [
+          toggle("honeypot_p:drename", `🏷️ 名前の変更: ${cfg.decoyRename ? "オン" : "オフ"}`, cfg.decoyRename),
+          toggle("honeypot_p:dchat", `💬 投稿: ${cfg.decoyChat ? "オン" : "オフ"}`, cfg.decoyChat),
+          button("honeypot_p:dnow", "🔄 今すぐ名前を変える", 2, !cfg.channels.length),
+        ],
+      },
+      {
+        type: 1,
+        components: [{ type: 3, custom_id: "honeypot_p:dfreq", placeholder: "投稿の頻度", options: DECOY_FREQS.map((f) => ({ label: `投稿: ${f.label}`, value: f.value, default: f.value === cfg.decoyFreq })) }],
+      },
+      { type: 1, components: [button("honeypot_p:main", "← ハニーポット")] },
     ],
     allowed_mentions: { parse: [] },
   };
@@ -219,9 +267,11 @@ export async function handlePanel(i, env, ctx) {
   const v = i.data.values ?? [];
   const cfg = await loadHc(env, gid);
   // 保存する。rewrite: 投稿済みの警告文も書き換える(時間がかかるので、先に「変更なし」で応答して、あとからパネルを書き換える)
-  const set = async (patch, note = "", { rewrite = false } = {}) => {
+  // decoy: 偽装の画面を出し直す
+  const set = async (patch, note = "", { rewrite = false, decoy = false } = {}) => {
     const next = { ...cfg, ...patch };
     if (await saveHc(env, gid, next)) ctx.waitUntil(pokeGateway(env)); // 対象チャンネルの変更をすぐGatewayに伝える
+    if (decoy) return json({ type: 7, data: await decoyPanel(env, gid, note, next) });
     if (!rewrite) return update(env, gid, note);
     ctx.waitUntil(
       (async () => {
@@ -261,6 +311,36 @@ export async function handlePanel(i, env, ctx) {
     case "honeypot_m:edit": {
       const m = modalValues(i);
       return set({ warningTitle: str(m.title) || cfg.warningTitle, warning: str(m.warning) || cfg.warning }, "保存しました。", { rewrite: true });
+    }
+    case "honeypot_p:main":
+      return update(env, gid, "");
+    case "honeypot_p:decoy":
+      return json({ type: 7, data: await decoyPanel(env, gid, "", cfg) });
+    case "honeypot_p:drename":
+      return set({ decoyRename: !cfg.decoyRename }, cfg.decoyRename ? "名前の変更をオフにしました(今の名前のままになります)。" : "✅ 名前の変更をオンにしました。すぐ変えるなら「🔄 今すぐ名前を変える」を押してください。", { decoy: true });
+    case "honeypot_p:dchat":
+      return set({ decoyChat: !cfg.decoyChat }, cfg.decoyChat ? "投稿をオフにしました。" : "✅ 投稿をオンにしました。", { decoy: true });
+    case "honeypot_p:dfreq":
+      return set({ decoyFreq: freqOf(v[0]).value }, "", { decoy: true });
+    case "honeypot_p:dnow": {
+      if (!cfg.channels.length) return json({ type: 7, data: await decoyPanel(env, gid, "⚠️ 先にチャンネルを選んでください。", cfg) });
+      const who = i.member.user.username;
+      ctx.waitUntil(
+        (async () => {
+          const out = [];
+          for (const ch of cfg.channels) {
+            const name = decoyName(Math.floor(Math.random() * 2 ** 32));
+            const r = await rename(env, ch, name, `/secure panel(ハニーポット): 偽装の名前に変更 (${who})`).catch(() => null);
+            out.push(
+              r?.ok
+                ? `✅ <#${ch}> → ${name}`
+                : `⚠️ <#${ch}> の名前を変えられませんでした(${r?.status ?? "エラー"})${r?.status === 429 ? "。Discord の制限(10分に2回)です。しばらく待ってください" : "。botの「チャンネルの管理」権限を確認してください"}`
+            );
+          }
+          await editOriginal(i, await decoyPanel(env, gid, out.join("\n"), cfg));
+        })().catch((e) => console.error(e))
+      );
+      return json({ type: 6 });
     }
     case "honeypot_p:post":
     case "honeypot_p:perms": {

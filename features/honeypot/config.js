@@ -1,6 +1,7 @@
 // ハニーポットの設定(KV)
 // KV: honeypot:cfg:<guild> = 設定
 //     honeypot:channels    = { [チャンネルID]: サーバーID }(Gatewayが転送前の絞り込みに使う。KV.list を使わずに済むよう1キーにまとめる)
+//     honeypot:decoy       = 偽装(decoy.js)をするチャンネルの一覧。毎分の cron がこれだけを読む(設定を変えたときだけ書く)
 // 警告文のメッセージIDと捕まえた数は D1(store.js)
 import { BIT, BOT_POST } from "../../lib/special.js";
 
@@ -23,6 +24,14 @@ export const ACTIONS = [
 ];
 export const actionOf = (v) => ACTIONS.find((a) => a.value === v) ?? ACTIONS[0];
 
+// 偽装の投稿の頻度(1日の回数)
+export const DECOY_FREQS = [
+  { value: "rare", label: "1日1回", n: 1 },
+  { value: "few", label: "1日4回", n: 4 },
+  { value: "often", label: "1日10回", n: 10 },
+];
+export const freqOf = (v) => DECOY_FREQS.find((f) => f.value === v) ?? DECOY_FREQS[1];
+
 export const DEFAULTS = {
   channels: [],
   action: "ban:3600",
@@ -30,6 +39,9 @@ export const DEFAULTS = {
   dm: true, // 処分の前に、理由を本人にDMで送る
   deleteMessage: true, // 引っかかった投稿を削除する(オフなら残す。BANの「直近の投稿も削除」を選んだときは、BANで消える)
   counter: true, // 警告文に「捕まえた数」を表示する
+  decoyRename: false, // 偽装: チャンネル名を毎日変える(decoy.js)
+  decoyChat: false, // 偽装: ときどき短い文を送ってすぐ消す
+  decoyFreq: "few", // 偽装の投稿の頻度(DECOY_FREQS)
   permsChannels: [], // 権限を自動設定したチャンネル(次からは人の投稿があっても設定し直す)
   warningTitle: "このチャンネルに書き込まないでください",
   warning:
@@ -38,6 +50,7 @@ export const DEFAULTS = {
 
 const cfgKey = (gid) => `honeypot:cfg:${gid}`;
 const INDEX_KEY = "honeypot:channels";
+const DECOY_KEY = "honeypot:decoy";
 
 export async function loadHc(env, gid) {
   let s = {};
@@ -47,18 +60,32 @@ export async function loadHc(env, gid) {
   return { ...DEFAULTS, ...s };
 }
 
-export async function channelIndex(env) {
+async function readIndex(env, key) {
   try {
-    const o = JSON.parse((await env.KV.get(INDEX_KEY)) || "{}");
+    const o = JSON.parse((await env.KV.get(key)) || "{}");
     return o && typeof o === "object" ? o : {};
   } catch {
     return {};
   }
 }
+export const channelIndex = (env) => readIndex(env, INDEX_KEY);
+export const decoyIndex = (env) => readIndex(env, DECOY_KEY);
+
+// 偽装の一覧を、このサーバーの設定に合わせる(変わったときだけ書く)
+async function syncDecoy(env, gid, cfg) {
+  const idx = await decoyIndex(env);
+  const mine = () => JSON.stringify(Object.keys(idx).filter((id) => idx[id]?.g === gid).sort().map((id) => [id, idx[id]]));
+  const before = mine();
+  for (const id of Object.keys(idx)) if (idx[id]?.g === gid) delete idx[id];
+  const c = cfg.decoyChat ? freqOf(cfg.decoyFreq).n : 0;
+  if (cfg.decoyRename || c) for (const id of cfg.channels) idx[id] = { g: gid, r: cfg.decoyRename ? 1 : 0, c };
+  if (mine() !== before) await env.KV.put(DECOY_KEY, JSON.stringify(idx));
+}
 
 // 保存する。対象チャンネルが変わったら一覧も更新して true を返す(Gatewayに取り直しを頼むため)
 export async function saveHc(env, gid, cfg) {
   await env.KV.put(cfgKey(gid), JSON.stringify(cfg));
+  await syncDecoy(env, gid, cfg);
   const idx = await channelIndex(env);
   const before = Object.keys(idx).filter((id) => idx[id] === gid).sort().join(",");
   const after = [...cfg.channels].sort().join(",");
