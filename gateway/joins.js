@@ -1,0 +1,117 @@
+// Join Gate・Anti-Join Raid(/secure panel)の、Gateway 側の判定
+// 参加(GUILD_MEMBER_ADD)ごとに、Join Gate の条件の確認と、サーバーごとの参加の Heat の加点を、このプロセスのメモリで行う(保存しない)
+//   Join Gate: 条件に当てはまった人を5秒ためて、JOIN_GATE で最大25人ずつ送る(ログ・処罰は Worker)
+//   Anti-Join Raid: Heat がラインを超えたら JOIN_RAID(直近の参加者 最大25人)。その後の参加は10秒ごとに JOIN_RAID_MORE でまとめて送る
+//     Heat がラインの半分を下回り、送り残しがなくなったら、レイドの見張りを終える(Worker 側の対応は、管理者が選んだ時間で終わる)
+// 再起動(毎日のデプロイなど)で Heat は0に戻る
+import { gateFailures, raidPoints, raidValues, decayedHeat, skeleton, createdAt, ageDays, RECENT_MS, RECENT_MAX, MIN_JOINS } from "../features/joingate/rules.js";
+
+const GATE_WAIT_MS = 5_000;
+const MORE_WAIT_MS = 10_000;
+const BATCH = 25;
+const KEEP_MS = 10 * 60_000;
+
+const roundParts = (parts) => Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, Math.round(v)]).filter(([, v]) => v > 0));
+
+// send(event) → Promise<boolean> / guilds() → { [サーバー]: { g?: Join Gate の設定, r?: { p: 強さ } } } か null(まだ取れていない)
+// now / setTimer はテスト用
+export function createJoins({ send, guilds, now = Date.now, setTimer = setTimeout, gateWaitMs = GATE_WAIT_MS, moreWaitMs = MORE_WAIT_MS }) {
+  const states = new Map(); // サーバー → { heat, parts, at, last, recent, raid: null | { pending, count, timer } }
+  const gates = new Map(); // サーバー → { list, timer }
+
+  function queueGate(gid, item) {
+    const q = gates.get(gid) ?? { list: [], timer: null };
+    gates.set(gid, q);
+    q.list.push(item);
+    if (q.timer) return;
+    q.timer = setTimer(async () => {
+      q.timer = null;
+      while (q.list.length) {
+        const users = q.list.splice(0, BATCH);
+        await send({ type: "JOIN_GATE", guild_id: gid, users });
+      }
+    }, gateWaitMs);
+  }
+
+  function scheduleMore(gid, st) {
+    if (!st.raid || st.raid.timer) return;
+    st.raid.timer = setTimer(async () => {
+      const raid = st.raid;
+      if (!raid) return;
+      raid.timer = null;
+      if (raid.pending.length) {
+        const users = raid.pending.splice(0);
+        await send({ type: "JOIN_RAID_MORE", guild_id: gid, users: users.slice(0, BATCH), count: users.length, heat: Math.round(st.heat) });
+      }
+      endIfQuiet(gid, st);
+    }, moreWaitMs);
+  }
+
+  function endIfQuiet(gid, st) {
+    const g = guilds()?.[gid];
+    if (!st.raid || st.raid.timer || st.raid.pending.length) return;
+    const v = raidValues(g?.r?.p);
+    if (!g?.r || decayedHeat(st.heat, st.at, v.decay, now()) < v.line / 2) st.raid = null;
+  }
+
+  // GUILD_MEMBER_ADD の d(生のペイロード)
+  async function onMemberAdd(d) {
+    const all = guilds();
+    if (!all) return;
+    const user = d?.user;
+    if (!d?.guild_id || !user?.id || user.bot) return;
+    const gid = d.guild_id;
+    const g = all[gid];
+    if (!g) return;
+    const t = now();
+
+    const fails = g.g ? gateFailures(user, d.flags, g.g, t) : [];
+    if (fails.length) queueGate(gid, { id: user.id, f: fails, age: ageDays(user.id, t) });
+
+    if (!g.r) return;
+    const v = raidValues(g.r.p);
+    const st = states.get(gid) ?? { heat: 0, parts: {}, at: t, last: 0, recent: [], raid: null };
+    states.set(gid, st);
+    // 減らす(内訳も同じ割合で減らす)
+    const h = decayedHeat(st.heat, st.at, v.decay, t);
+    const ratio = st.heat > 0 ? h / st.heat : 0;
+    for (const k of Object.keys(st.parts)) st.parts[k] *= ratio;
+    st.heat = h;
+    st.at = t;
+    endIfQuiet(gid, st);
+
+    const j = { id: user.id, sk: skeleton(user.username), created: createdAt(user.id), gate: fails.length > 0, at: t };
+    const add = raidPoints(j, st.recent, v, t);
+    for (const [k, x] of Object.entries(add)) {
+      st.parts[k] = (st.parts[k] ?? 0) + x;
+      st.heat += x;
+    }
+    st.last = t;
+    st.recent = [...st.recent.filter((r) => t - r.at < RECENT_MS), j].slice(-RECENT_MAX);
+
+    if (st.raid) {
+      st.raid.pending.push(user.id);
+      st.raid.count++;
+      scheduleMore(gid, st);
+      return;
+    }
+    if (st.heat < v.line || st.recent.length < MIN_JOINS) return;
+    // ラインを超えた: 直近1分の参加者を添えて送る
+    st.raid = { pending: [], count: st.recent.length, timer: null };
+    const users = st.recent.map((r) => r.id).slice(-BATCH);
+    const ok = await send({ type: "JOIN_RAID", guild_id: gid, heat: Math.round(st.heat), line: v.line, parts: roundParts(st.parts), users, count: st.recent.length });
+    if (!ok) st.raid = null; // 送れなかったら、次の参加でもう一度
+  }
+
+  // 参加がなくなって10分たったサーバーと、オフにしたサーバーの状態を消す
+  function cleanup(t = now()) {
+    const all = guilds() ?? {};
+    for (const [gid, st] of states) {
+      endIfQuiet(gid, st);
+      if ((!st.raid && t - st.last > KEEP_MS) || !all[gid]?.r) states.delete(gid);
+    }
+    for (const [gid, q] of gates) if (!q.timer && !q.list.length) gates.delete(gid);
+  }
+
+  return { onMemberAdd, cleanup, size: () => states.size, raiding: () => [...states.values()].filter((s) => s.raid).length };
+}

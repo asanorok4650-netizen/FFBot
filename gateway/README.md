@@ -18,7 +18,7 @@ Discord Gatewayに常時接続し、イベントをWorkerへ転送するだけ�
 - `WORKER_URL` … `https://<worker名>.<アカウント>.workers.dev`(末尾スラッシュなし)
 - `GATEWAY_SECRET` … 長いランダム文字列(Worker側と同じ値)
 - `ENABLE_MESSAGE_CONTENT` … `1`(②のbump検知から必要。`/secure panel` の荒らし対策で、本文を見る判定(同じ内容・広告・リンク・ブラックリスト)にも必要。Developer PortalでMessage Content Intentを有効にしてから。bot が100サーバーを超えると Discord の審査が必要)
-- `ENABLE_GUILD_MEMBERS` … `1`(`/secure panel` の認証で、参加時の未認証ロールに必要。Botグループで権限なしのbotもすぐ拾うときにも使う。Developer Portal の Bot → Privileged Gateway Intents で **Server Members Intent** を有効にしてから。有効にしないまま設定すると接続できない)
+- `ENABLE_GUILD_MEMBERS` … `1`(`/secure panel` の認証で、参加時の未認証ロールに必要。Botグループで権限なしのbotもすぐ拾うとき、Join Gate・Anti-Join Raid にも使う。Developer Portal の Bot → Privileged Gateway Intents で **Server Members Intent** を有効にしてから。有効にしないまま設定すると接続できない)
 
 ## Worker側の設定
 
@@ -34,7 +34,7 @@ npx wrangler secret put GATEWAY_HEALTH_URL    # https://<renderのURL>/health
 デプロイのたびに Discord Gateway へ接続し直すので、Render の共有IPがレート制限(429)を受けていると、しばらく接続できず全機能が止まることがあります。
 影響を小さくするため、Gateway は GitHub Actions(`.github/workflows/deploy-gateway.yml`)で **毎日 午前3時ごろ(日本時間 2:47)** にまとめてデプロイします。
 
-- 前回のデプロイから Gateway に関係するファイル(`gateway/`、`features/bump/boards.js`、`lib/discord.js`、`features/heat/score.js`、`features/antinuke/rules.js`。`gateway/` の `.md` は除く)が変わったときだけデプロイする(変わっていなければ何もしない)
+- 前回のデプロイから Gateway に関係するファイル(`gateway/`、`features/bump/boards.js`、`lib/discord.js`、`features/heat/score.js`、`features/antinuke/rules.js`、`features/joingate/rules.js`。`gateway/` の `.md` は除く)が変わったときだけデプロイする(変わっていなければ何もしない)
 - どこまでデプロイしたかは、タグ `gateway-deployed` で覚える
 - GitHub の定期実行が遅れて **日本時間 2時〜6時の外** で動いたときは、昼間に接続し直さないようデプロイせず、翌日に回す(手動実行は時刻に関係なくデプロイする)
 - 急ぐとき(Gateway とWorkerを同時に変える修正など)は、Actions タブ → **Deploy Gateway (Render)** → Run workflow ですぐデプロイできる(`force` で変更がなくてもデプロイ)

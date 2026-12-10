@@ -5,6 +5,7 @@
 // custom_id: verify_go(認証パネルのボタン)/ verify_ans:<期限>:<署名>(問題のモーダル)/ verify_p:… verify_m:…(編集パネル)/ verify_rv:…(Web認証の承認待ち。web.js)
 //            verify_re:<ユーザー>(右クリックメニュー「再認証させる」の理由のモーダル。reverify.js)
 // 方式が web(Web認証・サブ垢対策)のときは、ボタンで本人だけに見えるリンクを返し、Worker のページで認証する(web.js)
+// Anti-Join Raid の対応で「認証パネルを一時停止」しているあいだは、ボタン・問題の答え・Web認証を受け付けない(features/joinraid/state.js verifyPaused)
 // 問題の答えは保存しない。「サーバー・ユーザー・期限・答え」の署名を custom_id に入れ、送信された答えで署名を作り直して照合する
 import { editOriginal } from "../../lib/discord.js";
 import { json, reply } from "../../lib/interactions.js";
@@ -17,6 +18,7 @@ import { hashReady } from "./store.js";
 import { webLink, handleReview } from "./web.js";
 import { handlePanel } from "./panel.js";
 import { handleReverify } from "./reverify.js";
+import { verifyPaused, VERIFY_PAUSED_TEXT } from "../joinraid/state.js";
 
 export const prefix = "verify_";
 export const key = "verify"; // /internal/targets での名前(command がないため)
@@ -75,7 +77,8 @@ export async function handleComponent(i, env, ctx) {
   const uid = i.member.user.id;
 
   if (id === "verify_go") {
-    const cfg = await loadVc(env, gid);
+    const [cfg, paused] = await Promise.all([loadVc(env, gid), verifyPaused(env, gid)]);
+    if (paused) return reply(VERIFY_PAUSED_TEXT); // Anti-Join Raid の対応中
     const problem = precheck(i.member, cfg);
     if (problem) return reply(problem);
     if (cfg.method === "button") return grantLater(i, env, ctx, cfg);
@@ -110,7 +113,8 @@ export async function handleComponent(i, env, ctx) {
     if (!sig || expired(exp)) return reply("時間切れです。もう一度ボタンを押してください。");
     const answer = normalize(modalValues(i).answer);
     if ((await sign(env, "verify", `${gid}:${uid}:${exp}:${answer}`)) !== sig) return reply("答えが違います。もう一度ボタンを押して、新しい問題に答えてください。");
-    const cfg = await loadVc(env, gid);
+    const [cfg, paused] = await Promise.all([loadVc(env, gid), verifyPaused(env, gid)]);
+    if (paused) return reply(VERIFY_PAUSED_TEXT);
     const problem = precheck(i.member, cfg);
     if (problem) return reply(problem);
     return grantLater(i, env, ctx, cfg);
