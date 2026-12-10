@@ -124,7 +124,8 @@ export async function applyMode(i, env, ch, roleId, mode, memo = {}, { type = 0,
   const m = mode === "reset" ? { allow: 0n, deny: 0n } : modes[mode];
   if (!m) return { ok: false, error: "未対応のモードです。" };
   const managed = managedOf(modes);
-  const reason = `${source} ${mode} (${i.member.user.username})`;
+  // 末尾の ID は Anti-Nuke が「誰の代わりに変えたか」を知るのに使う(features/antinuke/rules.js onBehalfOf。形を変えるときはそちらも)
+  const reason = `${source} ${mode} (${i.member.user.username}, ${i.member.user.id})`;
 
   // deny で、@everyone やbotが持っているロールを見えなくすると、bot自身もそのチャンネルを見られなくなって、あとから直せなくなるおそれがある。
   // 先にbot自身のメンバー別の上書きで、見る権限を確保しておく

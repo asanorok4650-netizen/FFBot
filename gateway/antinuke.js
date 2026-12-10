@@ -4,10 +4,12 @@
 //   事件のあと60秒(操作が続けば延長)は、その人のすべての操作を3秒ごとにまとめて NUKE_MORE で送る(巻き戻しに使う)
 //   Worker が保存するのは1件の事件で MAX_ACTIONS 件までなので、それを超えた分は送らない(延長だけ続ける)
 // 数えないもの: FFBot 自身の操作(隔離・解除も)、信頼するユーザー(設定)、オーナー
+//   ただし /channelrole・/permsim のパネルで FFBot が人の代わりに変えた権限の上書きは、その人の操作として数える(rules.js onBehalfOf)
+// チャンネルの権限の変更(ow)は、件数ではなく変えられたチャンネルの数で数える(rules.js countOf)
 // 隔離中の人へのロールの付与などの「隔離の解除」は、件数に関係なくすぐ NUKE にする(種類 unq)
 // 消されたチャンネル・ロールの中身は、削除イベントの時点で写しを取り(remember)、監査ログの件と target_id で結びつける
 // ふつうの管理操作では Worker に何も送らない(無料枠を使わない)。再起動で数えた件数は0に戻る
-import { kindsOf, slim, DEFAULT_WINDOW, UNQ, MAX_ACTIONS } from "../features/antinuke/rules.js";
+import { kindsOf, slim, countOf, onBehalfOf, DEFAULT_WINDOW, UNQ, MAX_ACTIONS } from "../features/antinuke/rules.js";
 
 const SNAP_MS = 60_000; // 写しを持っておく時間(監査ログの件はふつう数秒以内に届く)
 const INCIDENT_MS = 60_000; // 事件のあと、続きの操作を送る時間(操作のたびに延長)
@@ -36,9 +38,12 @@ export function createAntinuke({ send, guilds, ownerOf = () => null, rolePerms =
 
   async function onAudit(e) {
     const gid = e?.guild_id;
-    const uid = e?.user_id;
     const g = guilds()?.[gid];
-    if (!g || !uid || uid === selfId() || (g.t ?? []).includes(uid) || ownerOf(gid) === uid) return;
+    let uid = e?.user_id;
+    if (!g || !uid) return;
+    // FFBot 自身の操作は数えない。人の代わりに行った権限の変更だけ、その人の操作にする
+    if (uid === selfId() && !(uid = onBehalfOf(e))) return;
+    if ((g.t ?? []).includes(uid) || ownerOf(gid) === uid) return;
     const t = now();
     const k = `${gid}:${uid}`;
     const st = users.get(k) ?? { acts: [], incident: null };
@@ -60,7 +65,7 @@ export function createAntinuke({ send, guilds, ownerOf = () => null, rolePerms =
     }
     const windowMs = (g.w ?? DEFAULT_WINDOW) * 1000;
     st.acts = [...st.acts.filter((x) => t - x.at < windowMs), a];
-    const count = (kind) => st.acts.filter((x) => x.kinds.includes(kind)).length;
+    const count = (kind) => countOf(st.acts, kind);
     const hit = kinds.find((x) => x.instant || count(x.kind) >= g.k[x.kind]);
     if (!hit) return;
     const n = count(hit.kind);

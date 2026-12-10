@@ -11,7 +11,7 @@ import { pokeGateway } from "../../lib/gateway.js";
 import { json, reply } from "../../lib/interactions.js";
 import { loadSecure } from "../secure/store.js";
 import { loadAn } from "./config.js";
-import { LABELS, A, UNQ } from "./rules.js";
+import { LABELS, A, UNQ, countOf, unitOf } from "./rules.js";
 import { sign, expOf, expired } from "../../lib/challenge.js";
 import {
   createIncident,
@@ -97,8 +97,9 @@ export function describe(a) {
 // 事件のログの埋め込み(事件の情報 + 保存した操作の一覧から作る。NUKE_MORE のたびに作り直す)
 export function incidentEmbed(inc, actions) {
   const info = inc.info ?? {};
+  // 種類ごとの数(チャンネルの権限の変更は、変えられたチャンネルの数)
   const counts = {};
-  for (const a of actions) for (const k of a.kinds ?? []) counts[k] = (counts[k] ?? 0) + 1;
+  for (const k of new Set(actions.flatMap((a) => a.kinds ?? []))) counts[k] = countOf(actions, k);
   const extra = [];
   if (info.q) extra.push({ name: "隔離", value: info.q.text.slice(0, 1024) });
   if (info.fix?.length) extra.push({ name: "隔離の解除への対処", value: info.fix.join("\n").slice(0, 1024) });
@@ -107,7 +108,7 @@ export function incidentEmbed(inc, actions) {
   if (inc.restore_status) extra.push({ name: "♻️ 巻き戻し", value: restoreText(inc, actions).slice(0, 1024) });
   const lines = [
     `**操作した人:** <@${inc.executor}>(${inc.executor})${info.bot ? " 🤖 bot" : ""}`,
-    inc.kind === UNQ ? "**検知:** 隔離の解除(隔離中の人へのロールの付与・タイムアウトの解除、隔離ロールの変更など)" : `**検知:** ${LABELS[inc.kind] ?? inc.kind} が ${info.count ?? "?"}件${info.window ? ` / ${info.window}秒以内` : ""}`,
+    inc.kind === UNQ ? "**検知:** 隔離の解除(隔離中の人へのロールの付与・タイムアウトの解除、隔離ロールの変更など)" : `**検知:** ${LABELS[inc.kind] ?? inc.kind} が ${info.count ?? "?"}${unitOf(inc.kind)}${info.window ? ` / ${info.window}秒以内` : ""}`,
     `**記録した操作:** ${actions.length}件`,
   ];
   if (info.above?.length) lines.push(`⚠️ この人は bot より上のロール ${info.above.map((id) => `<@&${id}>`).join(" ")} を持っています。オーナーがロールを外すか、bot のロールを上に移動してください。`);
@@ -121,7 +122,7 @@ export function incidentEmbed(inc, actions) {
     description: lines.join("\n").slice(0, 2000),
     color: 0xed4245,
     fields: [
-      { name: "種類ごとの件数", value: Object.entries(counts).map(([k, n]) => `${LABELS[k] ?? k}: ${n}`).join("\n").slice(0, 1024) || "なし" },
+      { name: "種類ごとの件数", value: Object.entries(counts).map(([k, n]) => `${LABELS[k] ?? k}: ${n}${unitOf(k)}`).join("\n").slice(0, 1024) || "なし" },
       { name: "操作", value: list.slice(0, 1024) || "なし" },
       ...extra,
     ],
