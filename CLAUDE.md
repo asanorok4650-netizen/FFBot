@@ -89,7 +89,7 @@ Both count in Gateway memory, not the Worker, to stay in the free tier: `gateway
 - Anti-Nuke's panel is for the owner and trusted users only (not admins); the hub passes `{ user }` to `open` for this. Its incidents are deduped by `INSERT OR IGNORE` on the Gateway's key, and hold at most `MAX_ACTIONS` actions (in `rules.js`, so the Gateway stops sending past it). Quarantine is in `quarantine.js`. Undoing a quarantine by hand is detected as kind `unq` (`isUnquarantine`) and reversed (`fixUnquarantine`). Restore (`restore.js`) runs in ordered phases, a few actions per call, under `restore_lease`, continued by cron; results go to `nuke_actions.restore_state`.
 
 ### Honeypot / Permscan / Botgroup
-- Honeypot's caught counter is incremented atomically in D1 `honeypot_posts`. Its punishments (`ACTIONS`, including `warn:<points>`) are reused by Heat.
+- Honeypot's caught counter is incremented atomically in D1 `honeypot_posts`. Its decoy (`decoy.js`: daily rename, post-and-delete) derives its times from a hash of channel + JST date, so nothing is written per run; `saveHc` keeps the KV `honeypot:decoy` list that `scheduled` reads each minute. Its punishments (`ACTIONS`, including `warn:<points>`) are reused by Heat.
 - Permscan stores nothing but exclusions; the selection travels in custom_ids.
 - Botgroup remembers bots already given the role (`known`) so a manual removal isn't undone.
 

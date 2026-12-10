@@ -3,6 +3,7 @@
 // 設定は /secure panel のハニーポットの編集パネル(panel.js)で行う。このモジュールにスラッシュコマンドはない
 //
 // 投稿は設定で削除するか残すかを選べる(削除は毎回)。処分(BAN / キック / タイムアウト)・DM・ログ・カウンターは、同じ人の連投では1分に1回だけ
+// 偽装(チャンネル名の毎日の変更・ときどき送ってすぐ消す投稿)は decoy.js。毎分の scheduled から呼ぶ
 import { dc, send } from "../../lib/discord.js";
 import { reply } from "../../lib/interactions.js";
 import { secureLog } from "../secure/store.js";
@@ -11,6 +12,7 @@ import { addCaught } from "./store.js";
 import { issueWarning } from "../warn/core.js";
 import { handlePanel } from "./panel.js";
 import { isStaff } from "../../lib/roles.js";
+import { runDecoy } from "./decoy.js";
 
 export const prefix = "honeypot_";
 export const key = "honeypot"; // /internal/targets での名前(command がないため)
@@ -18,6 +20,15 @@ export const key = "honeypot"; // /internal/targets での名前(command がな�
 // Gateway(Render)が転送前の絞り込みに使う一覧: { channelIds: [...] }
 export async function gatewayTargets(env) {
   return { channelIds: Object.keys(await channelIndex(env)) };
+}
+
+// 毎分: 偽装(その分に予定があるチャンネルだけ。KV の1キーを読むだけで、予定がなければ Discord API は使わない)
+export async function scheduled(env, budget) {
+  try {
+    await runDecoy(env, budget);
+  } catch (e) {
+    console.error(`honeypot: 偽装: ${e.message}`);
+  }
 }
 
 export async function handleComponent(i, env, ctx) {

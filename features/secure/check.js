@@ -61,8 +61,9 @@ async function requirements(env, gid, once) {
     {
       emoji: "🍯",
       name: "ハニーポット",
-      guild: MANAGE_ROLES | MANAGE_MESSAGES | POST | (ACTION_BIT[actionOf(hc.action).kind] ?? 0n),
-      channels: hc.channels.map((id) => [id, POST | HISTORY | MANAGE_MESSAGES]),
+      // 偽装でチャンネル名を変えるなら「チャンネルの管理」も
+      guild: MANAGE_ROLES | MANAGE_MESSAGES | POST | (ACTION_BIT[actionOf(hc.action).kind] ?? 0n) | (hc.decoyRename ? MANAGE_CHANNELS : 0n),
+      channels: hc.channels.map((id) => [id, POST | HISTORY | MANAGE_MESSAGES | (hc.decoyRename ? MANAGE_CHANNELS : 0n)]),
     },
     { emoji: "🔍", name: "権限スキャン(権限を外す)", guild: MANAGE_ROLES },
     ...(bg.roleId ? [{ emoji: "🤖", name: "Botグループ", guild: MANAGE_ROLES, roles: [bg.roleId] }] : []),
