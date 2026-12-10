@@ -19,6 +19,8 @@ import { botgroupPanel, botgroupSummary, setupBotgroup } from "../botgroup/panel
 import { warnPanel, warnSummary } from "../warn/panel.js";
 import { heatPanel, heatSummary } from "../heat/panel.js";
 import { antinukePanel, antinukeSummary } from "../antinuke/panel.js";
+import { joingatePanel, joingateSummary } from "../joingate/panel.js";
+import { joinraidPanel, joinraidSummary } from "../joinraid/panel.js";
 
 export { command } from "./command.js";
 export const prefix = "sc:";
@@ -108,6 +110,24 @@ const MODULES = [
     summary: antinukeSummary,
     // 操作できるのはオーナーと信頼するユーザーだけなので、開いた人を渡す
     open: (env, gid, note, { user } = {}) => antinukePanel(env, gid, note, { user }),
+    // 導入作業はいらない(setup なし)。パネルでオンにする
+  },
+  {
+    key: "joingate",
+    name: "Join Gate",
+    emoji: "🚪",
+    description: "参加したアカウントが条件(作成からの日数・画像なし・名前の招待リンクなど)に当てはまるかを確かめてログに出す",
+    summary: joingateSummary,
+    open: (env, gid, note) => joingatePanel(env, gid, note),
+    // 導入作業はいらない(setup なし)。パネルでオンにする
+  },
+  {
+    key: "joinraid",
+    name: "Anti-Join Raid",
+    emoji: "🌊",
+    description: "参加の Heat で大量参加(レイド)を検知し、ログ・招待の一時停止・認証パネルの一時停止を行う",
+    summary: joinraidSummary,
+    open: (env, gid, note) => joinraidPanel(env, gid, note),
     // 導入作業はいらない(setup なし)。パネルでオンにする
   },
 ];

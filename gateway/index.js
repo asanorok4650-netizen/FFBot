@@ -9,6 +9,7 @@ import { BOARDS } from "../features/bump/boards.js"; // bump botのIDはWorker�
 import { textOf } from "../lib/discord.js"; // 判定用テキスト(Worker側と同じ)
 import { createHeat } from "./heat.js"; // 荒らし対策(Heat)の計算(features/heat/score.js を Worker と共有)
 import { createAntinuke } from "./antinuke.js"; // Anti-Nuke の監視(features/antinuke/rules.js を Worker と共有)
+import { createJoins } from "./joins.js"; // Join Gate・Anti-Join Raid の判定(features/joingate/rules.js を Worker と共有)
 
 const {
   DISCORD_TOKEN,
@@ -94,6 +95,7 @@ let honeypotChannels = null; // Set<channel_id>: ハニーポットのチャン�
 let botgroupGuilds = null; // Set<guild_id>: botにBotロールを自動で付けるサーバー(/secure panel のBotグループ)
 let heatGuilds = null; // { [guild_id]: 判定用の設定 }: 荒らし対策(Heat)がオンのサーバー(/secure panel の荒らし対策)
 let antinukeGuilds = null; // { [guild_id]: { t: 信頼するユーザー, k: { 種類: 件数 }, w: 秒 } }: Anti-Nuke がオンのサーバー
+let joinGuilds = null; // { [guild_id]: { g?: Join Gate の設定, r?: Anti-Join Raid の設定 } }: どちらかがオンのサーバー
 let lastRefresh = 0;
 let refreshing = null;
 let warnedContent = false;
@@ -115,6 +117,7 @@ function refreshTargets() {
         botgroupGuilds = new Set(body.botgroup?.guildIds ?? []);
         heatGuilds = body.heat?.guilds ?? {};
         antinukeGuilds = body.antinuke?.guilds ?? {};
+        joinGuilds = body.joingate?.guilds ?? {};
         if (Object.keys(heatGuilds).length && ENABLE_MESSAGE_CONTENT !== "1" && !warnedContent) {
           warnedContent = true;
           console.warn("荒らし対策(Heat)がオンのサーバーがありますが、ENABLE_MESSAGE_CONTENT=1 ではないため、本文を見る判定(同じ内容・広告・リンク・ブラックリスト)が働きません");
@@ -286,6 +289,12 @@ client.on("raw", async (p) => {
   if (p.t === "GUILD_MEMBER_ADD" && p.d?.user?.bot) await sendBotJoin(p.d.guild_id, p.d.user.id);
 });
 
+// ---- Join Gate・Anti-Join Raid(/secure panel): 参加ごとに条件の確認と参加の Heat を計算し、当てはまったときだけ送る。計算は gateway/joins.js ----
+const joins = createJoins({ send, guilds: () => joinGuilds });
+client.on("raw", async (p) => {
+  if (p.t === "GUILD_MEMBER_ADD") await joins.onMemberAdd(p.d);
+});
+
 // ---- 認証(/secure panel の認証): 参加時に未認証ロールを付けるサーバーの参加だけ転送する ----
 client.on("raw", async (p) => {
   if (p.t !== "GUILD_MEMBER_ADD") return;
@@ -412,6 +421,7 @@ http
         content: ENABLE_MESSAGE_CONTENT === "1",
         heat: { guilds: Object.keys(heatGuilds ?? {}).length, users: heat.size() },
         antinuke: { guilds: Object.keys(antinukeGuilds ?? {}).length, watching: antinuke.size() },
+        joins: { guilds: Object.keys(joinGuilds ?? {}).length, raiding: joins.raiding() },
       };
       if (u.searchParams.get("deep") === "1") body.worker = await pingWorker();
       res.writeHead(200, { "content-type": "application/json" });
@@ -440,6 +450,7 @@ setInterval(() => {
   for (const [id, exp] of forwarded) if (exp <= now) forwarded.delete(id);
   heat.cleanup(now); // 荒らし対策: 発言がなくなった人・オフにしたサーバーの人を消す
   antinuke.cleanup(now); // Anti-Nuke: 古い写し・操作のない人を消す
+  joins.cleanup(now); // Join Gate・Anti-Join Raid: 参加のなくなったサーバーを消す
 }, 5 * 60_000);
 
 // ---- 見張り: 接続できない状態が3分続いたら終了して、Renderに再起動してもらう ----

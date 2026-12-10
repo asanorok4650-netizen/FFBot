@@ -11,6 +11,8 @@ import { loadHc, actionOf } from "../honeypot/config.js";
 import { loadBg } from "../botgroup/config.js";
 import { loadWc, actionOf as warnActionOf } from "../warn/config.js";
 import { loadAn } from "../antinuke/config.js";
+import { loadJg, actionOf as jgActionOf } from "../joingate/config.js";
+import { loadJr } from "../joinraid/config.js";
 
 const b = (n) => 1n << BigInt(n);
 const NAMES = [
@@ -31,17 +33,19 @@ const NAMES = [
   [b(2), "メンバーをBAN"],
   [b(40), "メンバーをタイムアウト"],
   [b(7), "監査ログを表示"],
+  [b(5), "サーバーの管理"],
 ];
 const [VIEW, SEND, EMBED, ATTACH, HISTORY, MANAGE_CHANNELS, MANAGE_ROLES, MANAGE_MESSAGES] = NAMES.map(([bit]) => bit);
 const POST = VIEW | SEND | EMBED;
 const VIEW_AUDIT_LOG = b(7);
+const MANAGE_GUILD = b(5);
 const ACTION_BIT = { ban: b(2), kick: b(1), timeout: b(40), delete: 0n };
 
 const missing = (have, need) => NAMES.filter(([bit]) => (need & bit) === bit && (have & bit) !== bit).map(([, n]) => `「${n}」`);
 
 // 各モジュールで必要なもの: guild(サーバー全体の権限)・channels([チャンネルID, 権限])・roles(botより下にあるべきロール)
 async function requirements(env, gid, once) {
-  const [sec, tc, vc, lc, hc, bg, wc, an] = await Promise.all([loadSecure, loadTc, loadVc, loadLc, loadHc, loadBg, loadWc, loadAn].map((load) => once(load, env, gid)));
+  const [sec, tc, vc, lc, hc, bg, wc, an, jg, jr] = await Promise.all([loadSecure, loadTc, loadVc, loadLc, loadHc, loadBg, loadWc, loadAn, loadJg, loadJr].map((load) => once(load, env, gid)));
   return [
     ...(sec.logChannelId ? [{ emoji: "📝", name: "セキュリティログ", guild: 0n, channels: [[sec.logChannelId, POST]] }] : []),
     {
@@ -90,6 +94,11 @@ async function requirements(env, gid, once) {
             roles: an.qRoleId ? [an.qRoleId] : [],
           },
         ]
+      : []),
+    // Join Gate: 対応(タイムアウト・キック)の権限 / Anti-Join Raid: 招待の一時停止に「サーバーの管理」
+    ...(jg.enabled ? [{ emoji: "🚪", name: "Join Gate", guild: ACTION_BIT[jgActionOf(jg.action).kind] ?? 0n, channels: jg.logChannelId ? [[jg.logChannelId, POST]] : [] }] : []),
+    ...(jr.enabled
+      ? [{ emoji: "🌊", name: "Anti-Join Raid", guild: jr.responses.includes("invites") ? MANAGE_GUILD : 0n, channels: jr.logChannelId ? [[jr.logChannelId, POST]] : [] }]
       : []),
   ];
 }

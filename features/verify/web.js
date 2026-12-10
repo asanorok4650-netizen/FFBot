@@ -16,6 +16,7 @@ import { loadVc } from "./config.js";
 import { precheck, applyRoles, ROLE_FAIL_LOG, ROLE_FAIL_TEXT } from "./grant.js";
 import { hashReady, markHash, findMatches, saveMarks, purgeMarks } from "./store.js";
 import { VPN_ASNS } from "./asn.js";
+import { verifyPaused, VERIFY_PAUSED_TEXT } from "../joinraid/state.js";
 
 const LINK_MS = 10 * 60_000; // リンクの有効期限
 export const RETENTION_DAYS = 180; // 記録を残す日数
@@ -94,7 +95,8 @@ export async function verifyWeb(env, req, gid, uid, body) {
   const f = /^[0-9a-f]{64}$/.test(body?.f ?? "") ? body.f : null;
   if (!d || !f) return res("error", "ブラウザの情報を取得できませんでした。別のブラウザでお試しください。");
 
-  const cfg = await loadVc(env, gid);
+  const [cfg, paused] = await Promise.all([loadVc(env, gid), verifyPaused(env, gid)]);
+  if (paused) return res("error", VERIFY_PAUSED_TEXT); // Anti-Join Raid の対応中
   if (cfg.method !== "web") return res("error", "このサーバーでは、いまは Web認証を使っていません。Discord の認証パネルのボタンから、もう一度始めてください。");
   const pend = await env.KV.get(pendKey(gid, uid));
   if (pend === "ng") return res("rejected", "このアカウントの認証は、管理者に拒否されました。");
