@@ -57,6 +57,14 @@ function appendUsers(embed, users, count) {
   return { title: "参加した人", description: text || "(なし)", color: COLOR, ...(over ? { footer: { text: `載せきれなかった人: ほか ${over}人` } } : {}) };
 }
 
+// ふだんとの比較の行(Gateway が送ったときだけ。古い Gateway は送らない)
+function baseText(b) {
+  const n = (x) => Math.round((Number(x) || 0) * 100) / 100;
+  if (!b || !Number.isFinite(Number(b.cur))) return [];
+  const z = n(b.z);
+  return [`**ふだんとの比較:** 直近1分に **${Math.round(Number(b.cur))}人**(ふだんは1分あたり 平均 ${n(b.mean)}人・標準偏差 ${n(b.sd)}。平均より ${z >= n(b.sigma) ? `**${z}σ**` : `${z}σ`} 多い)`];
+}
+
 const countOf = (embed) => Number(embed?.fields?.find((f) => f.name === "参加した数")?.value?.match(/\d+/)?.[0] ?? 0);
 const withCount = (embed, n) => ({ ...embed, fields: [...(embed.fields ?? []).filter((f) => f.name !== "参加した数"), { name: "参加した数", value: `${n}人`, inline: true }] });
 
@@ -85,6 +93,7 @@ export async function handleRaid(event, env) {
       description: [
         `短い間に参加が集中し、参加の Heat が **${Math.round(Number(event.heat) || 0)}**(ライン ${Math.round(Number(event.line) || 0)})になりました。`,
         `**内訳:** ${raidPartsText(event.parts)}`,
+        ...baseText(event.base),
         `**対応:** ${results.length ? results.join(" / ") : LOG_ONLY}`,
         `**対応を続ける時間:** ${durationLabel(cfg.durationMin)}(${ts(until)}まで。下のボタンで早めに終えられます)`,
         "",

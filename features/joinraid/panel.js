@@ -1,6 +1,6 @@
 // Anti-Join Raid の編集パネル(管理者のみ)。/secure panel(features/secure)の一覧のメニューから開く
 //   1. 強さ(プリセット)  2. 検知したときの対応(複数。選ばなければログだけ)  3. 対応を続ける時間  4. ログチャンネル
-//   5. [オン/オフ] [⏹ 対応を終える(対応中だけ)] [← 一覧に戻る]
+//   5. [オン/オフ] [📈 ふだんとの比較: オン/オフ] [⏹ 対応を終える(対応中だけ)] [← 一覧に戻る]
 // custom_id: jr_p:…(パネル)/ jr_b:…(ログのボタン。core.js)
 import { editOriginal } from "../../lib/discord.js";
 import { json, reply, isAdmin } from "../../lib/interactions.js";
@@ -36,12 +36,14 @@ export async function joinraidPanel(env, gid, note = "", cfg = null) {
   const lines = [
     `**状態:** ${cfg.enabled ? "オン" : "オフ"}${active ? ` — 🌊 **対応中**(${ts(active.until)}まで${active.did.length ? `。${active.did.map((v) => responseOf(v)?.label).join("・")}` : ""})` : ""}`,
     `**強さ:** ${p.label} — ライン **${p.line}** / 10秒で **${p.decay}** 減る`,
+    `**ふだんとの比較(${p.sigma}σ):** ${cfg.spike ? "オン" : "オフ"}`,
     `**検知したときの対応:** ${responsesText(cfg)}(ログは常に送ります)`,
     `**対応を続ける時間:** ${durationLabel(cfg.durationMin)}`,
     `**ログ:** ${cfg.logChannelId ? `<#${cfg.logChannelId}>` : "セキュリティログ"}`,
     "",
     "参加ごとにサーバーの **参加の Heat** がたまり、時間で減ります。ラインを超えたら大量参加(レイド)とみなし、ログを送って、選んだ対応を行います。対応はログのボタンやこのパネルから早めに終えられ、時間がたつと自動で元に戻ります。",
-    `加点: ${points}(Join Gate の条件はオンのときだけ)`,
+    `加点: ${points}(Join Gate の条件はオンのときだけ。「${RAID_FACTORS.spike}」はふだんとの比較がオンのときだけ)`,
+    "ふだんとの比較: 1分ごとの参加の数を6時間ぶん覚え(人数だけ)、ふだんの分を差し引いて数えます(参加の多いサーバーでの誤検知を防ぐ)。直近1分の参加が「平均 + 標準偏差 × σ」以上なら、超えた分に応じて多めに加点します(+10〜30)。Gateway の再起動のあと2分は検知せず、σの判定は30分たってからです。",
     "",
     `※ ${NOTE}`,
   ];
@@ -55,7 +57,7 @@ export async function joinraidPanel(env, gid, note = "", cfg = null) {
             type: 3,
             custom_id: "jr_p:preset",
             placeholder: "強さ",
-            options: Object.entries(RAID_PRESETS).map(([value, x]) => ({ label: `強さ: ${x.label}`, value, description: `ライン ${x.line} / 10秒で ${x.decay} 減る(およそ${Math.ceil(x.line / RAID_POINTS.join)}人が一度に参加で検知)`, default: value === cfg.preset })),
+            options: Object.entries(RAID_PRESETS).map(([value, x]) => ({ label: `強さ: ${x.label}`, value, description: `ライン ${x.line} / 10秒で ${x.decay} 減る / ${x.sigma}σ(およそ${Math.ceil(x.line / RAID_POINTS.join)}人が一度に参加で検知)`, default: value === cfg.preset })),
           },
         ],
       },
@@ -89,7 +91,12 @@ export async function joinraidPanel(env, gid, note = "", cfg = null) {
       },
       {
         type: 1,
-        components: [button("jr_p:on", cfg.enabled ? "🌊 オン" : "⬜ オフ", cfg.enabled ? 3 : 2), button("jr_p:end", "⏹ 対応を終える", 4, !active), button("sc:home", "← 一覧に戻る")],
+        components: [
+          button("jr_p:on", cfg.enabled ? "🌊 オン" : "⬜ オフ", cfg.enabled ? 3 : 2),
+          button("jr_p:spike", `📈 ふだんとの比較: ${cfg.spike ? "オン" : "オフ"}`, cfg.spike ? 1 : 2),
+          button("jr_p:end", "⏹ 対応を終える", 4, !active),
+          button("sc:home", "← 一覧に戻る"),
+        ],
       },
     ],
     allowed_mentions: { parse: [] },
@@ -111,6 +118,8 @@ export async function handlePanel(i, env, ctx) {
   switch (id) {
     case "jr_p:on":
       return main({ enabled: !cfg.enabled }, cfg.enabled ? "オフにしました(対応中のものは、時間がたつと元に戻ります)。" : "オンにしました。Gateway が数秒〜15分で設定を取り直すと、見張りを始めます。");
+    case "jr_p:spike":
+      return main({ spike: !cfg.spike });
     case "jr_p:preset":
       return main({ preset: RAID_PRESETS[v[0]] ? v[0] : "normal" });
     case "jr_p:resp":

@@ -23,6 +23,7 @@ export const durationLabel = (min) => DURATIONS.find((d) => d.min === min)?.labe
 export const DEFAULTS = {
   enabled: false,
   preset: "normal", // 強さ(rules.js RAID_PRESETS)
+  spike: true, // ふだんの参加と比べる(3σ法。rules.js spikeOf)
   responses: [], // 対応(RESPONSES)。既定はログだけ
   durationMin: 60,
   logChannelId: null, // ログの送り先(未設定ならセキュリティログ)
@@ -42,8 +43,8 @@ export async function loadJr(env, gid) {
   return cfg;
 }
 
-// 保存する。Gateway に渡す内容が変わったら true
+// 保存する。Gateway に渡す形は { p: 強さ, s: ふだんと比べるか }。渡す内容が変わったら true
 export async function saveJr(env, gid, cfg) {
   await env.KV.put(cfgKey(gid), JSON.stringify(cfg));
-  return syncJoinIndex(env, gid, "r", cfg.enabled ? { p: cfg.preset } : null);
+  return syncJoinIndex(env, gid, "r", cfg.enabled ? { p: cfg.preset, s: cfg.spike } : null);
 }

@@ -62,14 +62,16 @@ export const RAID_POINTS = {
   young: 5, // 作成から7日未満のアカウント(Join Gate の設定とは別。常に見る)
   similar: 10, // 直近(1分)に参加した人と似た名前(数字を除いて同じ)
   close: 8, // 直近に参加した人と、アカウントの作成時刻が1時間以内(まとめて作られたアカウント)
+  spike: 10, // 直近1分の参加の数が、このサーバーのふだんより飛び抜けて多い(3σ法。下の spikeOf)
 };
+// sigma: 「ふだんより多い」とみなす、平均からの標準偏差の倍数(ふつうは3σ)
 export const RAID_PRESETS = {
-  low: { label: "ゆるい", line: 150, decay: 15 },
-  normal: { label: "ふつう", line: 100, decay: 10 },
-  high: { label: "きびしい", line: 70, decay: 7 },
+  low: { label: "ゆるい", line: 150, decay: 15, sigma: 4 },
+  normal: { label: "ふつう", line: 100, decay: 10, sigma: 3 },
+  high: { label: "きびしい", line: 70, decay: 7, sigma: 2.5 },
 };
 export const raidValues = (preset) => ({ ...RAID_POINTS, ...(RAID_PRESETS[preset] ?? RAID_PRESETS.normal) });
-export const RAID_FACTORS = { join: "参加", gate: "Join Gate の条件", young: "新しいアカウント", similar: "似た名前", close: "作成時刻が近い" };
+export const RAID_FACTORS = { join: "参加", gate: "Join Gate の条件", young: "新しいアカウント", similar: "似た名前", close: "作成時刻が近い", spike: "ふだんより多い参加" };
 export const RECENT_MS = 60_000; // 似た名前・作成時刻を比べる範囲
 export const RECENT_MAX = 50;
 export const MIN_JOINS = 5; // 直近1分にこの人数以上が参加していないと、ラインを超えてもレイドとみなさない(数人の新しいアカウントだけで検知しないように)
@@ -89,7 +91,53 @@ export function raidPoints(j, recent, v, now = Date.now()) {
   const near = recent.filter((r) => now - r.at < RECENT_MS);
   if (j.sk && near.some((r) => r.sk === j.sk)) add.similar = v.similar;
   if (near.some((r) => Math.abs(r.created - j.created) < 3_600_000)) add.close = v.close;
+  // ふだんより多い参加: しきい値をどれだけ超えたか(z − sigma。最大3)に応じて加点する。少し超えただけ(ふだんの揺れでも1日に何度か起きる)ではほとんど加点しない
+  if (j.spike > 0) add.spike = Math.round(v.spike * Math.min(3, j.spike));
   return add;
+}
+
+// ---------- ふだんの参加との比較(3σ法) ----------
+// サーバーごとに、1分ごとの参加の数を直近 BASE_MIN 分ぶん持ち(Gateway のメモリ。人数だけで、誰かは持たない)、その平均と標準偏差を「ふだん」とする
+// 直近60秒の参加の数が 平均 + sigma × 標準偏差 以上なら「ふだんより多い」。標準偏差の下限は 1 と √平均
+// 直近60秒は参加のたびに見るので、3σ を少し超えるだけの揺れは、ふだんでも1日に何度か起きる。そのため加点は超えた分に比例させ、これだけではラインに届きにくくする
+// 記録が揃ったら、ふだんの参加の分を Heat の減る速さに足す(ofBase)。ふだんより多い間は、参加ごとに飛び抜け具合に応じて加点する(raidPoints の spike)
+// 見始めて BASE_PARTIAL_MIN 分までは、レイドとみなさない(差し引けるようになったら Heat を0から数え直す。gateway/joins.js)
+// 見始めてから BASE_READY_MIN 分たつまでは「ふだんより多い」の判定をしない。ふだんの分を差し引くのは BASE_PARTIAL_MIN 分から(Gateway の再起動で、ふだんの記録も消えるので、参加の多いサーバーが再起動のたびに誤検知しないように早めに始める)
+// ふだんより多い間の参加は記録しない(レイドで「ふだん」が引き上げられ、続けて来たレイドを見逃さないように)
+export const BASE_MIN = 360;
+export const BASE_READY_MIN = 30;
+export const BASE_PARTIAL_MIN = 2;
+
+// counts: Map<分(epoch 分), 人数>、since: 見始めた分、nowMin: いまの分。{ ready: 判定できる, partial: 平均だけ使える, mean, sd, minutes }
+export function baseline(counts, since, nowMin) {
+  const minutes = Math.min(BASE_MIN, nowMin - since);
+  if (minutes < BASE_PARTIAL_MIN) return { ready: false, partial: false, mean: 0, sd: 0, minutes: Math.max(0, minutes) };
+  let sum = 0;
+  let sq = 0;
+  for (const [m, n] of counts) {
+    if (m < nowMin - minutes || m >= nowMin) continue;
+    sum += n;
+    sq += n * n;
+  }
+  const mean = sum / minutes;
+  const sd = Math.sqrt(Math.max(0, sq / minutes - mean * mean));
+  return { ready: minutes >= BASE_READY_MIN, partial: true, mean, sd, minutes };
+}
+
+// ふだんの参加の分の、Heat の減る速さ(10秒あたり)への上乗せ。1分あたり (平均 + 標準偏差) 人 × 基本点 を10秒あたりにする
+// ふつうのアカウントが、ふだんどおりのペースで参加するだけなら Heat がたまらないようにする(参加の多いサーバーの誤検知を防ぐ)
+// 平均だけを差し引くと、ふだんのばらつきで Heat が上下しながら少しずつ高くなっていくことがあるので、標準偏差の分も差し引く
+export const ofBase = (base, v) => ((base.mean + base.sd) * v.join) / 6;
+
+// レイドとみなす最低の人数(直近1分)。ふだんの参加が多いサーバーでは、ふだんの平均 + 3 も満たす必要がある
+export const minJoins = (base) => Math.max(MIN_JOINS, base?.partial ? Math.ceil(base.mean + 3) : 0);
+
+// 直近60秒の参加の数 cur が、ふだんより飛び抜けて多いか。{ spike, z }
+export function spikeOf(cur, base, sigma) {
+  if (!base.ready) return { spike: false, z: 0 };
+  // 参加の数のばらつきは、ふつうポアソン分布(標準偏差 = √平均)くらいなので、それより小さく見積もらない
+  const z = (cur - base.mean) / Math.max(1, base.sd, Math.sqrt(base.mean));
+  return { spike: cur >= MIN_JOINS && z >= sigma, z };
 }
 
 // 減らした Heat(10秒あたり decay)
