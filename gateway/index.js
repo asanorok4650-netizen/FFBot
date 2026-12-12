@@ -184,6 +184,9 @@ client.on("raw", async (p) => {
 // ---- リアクションロール(/rr)と投票(/poll): 割り当てのあるメッセージ・受付中の投票へのリアクションだけ転送する ----
 // 付与・削除の判断はWorker側。ここはリアクションの付け外しを届けるだけ(botのリアクションは無視する)
 const REACTION_TYPES = { MESSAGE_REACTION_ADD: "REACTION_ADD", MESSAGE_REACTION_REMOVE: "REACTION_REMOVE" };
+// 受け取った順番(ms、必ず増える)。Worker は並べて処理するので、投票(/poll)はこの順番で付け外しを並べ直す
+let lastReactionAt = 0;
+const reactionAt = () => (lastReactionAt = Math.max(Date.now(), lastReactionAt + 1));
 client.on("raw", async (p) => {
   const type = REACTION_TYPES[p.t];
   if (!type) return;
@@ -201,6 +204,7 @@ client.on("raw", async (p) => {
     user_id: d.user_id,
     emoji: { id: d.emoji?.id ?? null, name: d.emoji?.name ?? null },
     roles: d.member?.roles, // 付けたときだけ届く(投票の「投票できるロール」の確認に使う)
+    at: reactionAt(),
   });
 });
 

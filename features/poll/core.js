@@ -125,10 +125,11 @@ export function resultLines(p, t) {
 }
 
 // リアクションの付け外し。user なしで自分(bot)の分、"all" でその絵文字のリアクションを全部。レート制限(429)のときは待って数回やり直す
-// 成功(または対象がもうない)なら true
-export async function react(env, ch, mid, api, method, user = "@me") {
+// 成功(または対象がもうない)なら true。guard を渡すと、毎回呼ぶ前に確かめ、false ならやめる(待っている間に状況が変わったとき)
+export async function react(env, ch, mid, api, method, user = "@me", guard = null) {
   const path = `/channels/${ch}/messages/${mid}/reactions/${api}${user === "all" ? "" : `/${user}`}`;
   for (let n = 0; n < 4; n++) {
+    if (guard && !(await guard())) return true;
     const r = await dc(env, path, { method });
     if (r.status !== 429) return r.ok || r.status === 404;
     const wait = (await r.json().catch(() => ({}))).retry_after ?? 1;

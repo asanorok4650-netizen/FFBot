@@ -45,25 +45,38 @@ export async function duePolls(env, now, limit) {
 }
 
 // ---------- 票 ----------
+// 票は「付け外しした時刻」at(Gateway が受け取った時刻)の順に扱う。Worker はイベントを並べて処理するので、連打すると届いた順と押した順が入れ替わる
+// そのため、外したときも行を消さずに active = 0 で残し、それより古い「付けた」が後から届いても票を戻さない
+const MARK_DIRTY = "UPDATE polls SET dirty = 1 WHERE message_id = ? AND results = 'live' AND dirty = 0";
+
 // 票を足し、その人の票のうち新しい max 件だけを残す。外した票の絵文字(キー)の配列を返す(1回のまとめた書き込みなので、素早く続けて押されても崩れない)
-// 集計を表示する投票なら、書き直しの印(dirty)も付ける
-export async function addVote(env, mid, uid, key, max) {
+// 外した票の at は、この「付けた」の時刻にする(bot がそのリアクションを外すのはこのあとなので、それより古い「付けた」で戻らないように)
+export async function addVote(env, mid, uid, key, max, at) {
   const [, removed] = await env.DB.batch([
-    env.DB.prepare("INSERT OR IGNORE INTO poll_votes (poll_id, user_id, emoji) VALUES (?, ?, ?)").bind(mid, uid, key),
     env.DB.prepare(
-      "DELETE FROM poll_votes WHERE poll_id = ? AND user_id = ? AND seq NOT IN (SELECT seq FROM poll_votes WHERE poll_id = ? AND user_id = ? ORDER BY seq DESC LIMIT ?) RETURNING emoji"
-    ).bind(mid, uid, mid, uid, max),
-    env.DB.prepare("UPDATE polls SET dirty = 1 WHERE message_id = ? AND results = 'live' AND dirty = 0").bind(mid),
+      "INSERT INTO poll_votes (poll_id, user_id, emoji, at, active) VALUES (?, ?, ?, ?, 1) ON CONFLICT (poll_id, user_id, emoji) DO UPDATE SET at = excluded.at, active = 1 WHERE excluded.at > poll_votes.at"
+    ).bind(mid, uid, key, at),
+    env.DB.prepare(
+      "UPDATE poll_votes SET active = 0, at = MAX(at, ?) WHERE poll_id = ? AND user_id = ? AND active = 1 AND seq NOT IN (SELECT seq FROM poll_votes WHERE poll_id = ? AND user_id = ? AND active = 1 ORDER BY at DESC, seq DESC LIMIT ?) RETURNING emoji"
+    ).bind(at, mid, uid, mid, uid, max),
+    env.DB.prepare(MARK_DIRTY).bind(mid),
   ]);
   return (removed.results ?? []).map((r) => r.emoji);
 }
 
-// 票を取り消す(リアクションを外したとき)。消えたら true
-export async function removeVote(env, mid, uid, key) {
-  const r = await env.DB.prepare("DELETE FROM poll_votes WHERE poll_id = ? AND user_id = ? AND emoji = ?").bind(mid, uid, key).run();
-  if (!r.meta.changes) return false;
-  await env.DB.prepare("UPDATE polls SET dirty = 1 WHERE message_id = ? AND results = 'live' AND dirty = 0").bind(mid).run();
-  return true;
+// 票を取り消す(リアクションを外したとき)。まだ票がなくても外した記録を残す(あとから届く、それより古い「付けた」を無視するため)
+export async function removeVote(env, mid, uid, key, at) {
+  const r = await env.DB.prepare(
+    "INSERT INTO poll_votes (poll_id, user_id, emoji, at, active) VALUES (?, ?, ?, ?, 0) ON CONFLICT (poll_id, user_id, emoji) DO UPDATE SET at = excluded.at, active = 0 WHERE excluded.at > poll_votes.at"
+  )
+    .bind(mid, uid, key, at)
+    .run();
+  if (r.meta.changes) await env.DB.prepare(MARK_DIRTY).bind(mid).run();
+}
+
+// その票がいま有効か(bot がリアクションを外す直前に確かめる。待っている間に付け直されていたら外さない)
+export async function isVote(env, mid, uid, key) {
+  return !!(await env.DB.prepare("SELECT 1 FROM poll_votes WHERE poll_id = ? AND user_id = ? AND emoji = ? AND active = 1").bind(mid, uid, key).first());
 }
 
 // 選択肢を消したとき、その選択肢の票を消す
@@ -72,8 +85,8 @@ export const removeVotesOf = (env, mid, keys) => env.DB.batch(keys.map((k) => en
 // 集計: { counts: { キー: 票数 }, voters: 投票した人数 }
 export async function tally(env, mid) {
   const [byEmoji, people] = await env.DB.batch([
-    env.DB.prepare("SELECT emoji, COUNT(*) AS n FROM poll_votes WHERE poll_id = ? GROUP BY emoji").bind(mid),
-    env.DB.prepare("SELECT COUNT(DISTINCT user_id) AS n FROM poll_votes WHERE poll_id = ?").bind(mid),
+    env.DB.prepare("SELECT emoji, COUNT(*) AS n FROM poll_votes WHERE poll_id = ? AND active = 1 GROUP BY emoji").bind(mid),
+    env.DB.prepare("SELECT COUNT(DISTINCT user_id) AS n FROM poll_votes WHERE poll_id = ? AND active = 1").bind(mid),
   ]);
   return { counts: Object.fromEntries((byEmoji.results ?? []).map((r) => [r.emoji, r.n])), voters: people.results?.[0]?.n ?? 0 };
 }
