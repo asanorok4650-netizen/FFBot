@@ -7,6 +7,7 @@ import { pokeGateway } from "../../lib/gateway.js";
 import { roleProblems } from "../../lib/roles.js";
 import { json, reply, canManage } from "../../lib/interactions.js";
 import { parseEmoji } from "./emoji.js";
+import { openPollIds } from "../poll/store.js";
 import {
   getPanel,
   upsertPanel,
@@ -34,7 +35,9 @@ const NEW = "__new__";
 
 // Gateway(Render)が転送前の絞り込みに使う一覧: { messageIds: [...] }(割り当てがあるメッセージだけ転送すれば足りる)
 export async function gatewayTargets(env) {
-  return { messageIds: await panelMessageIds(env) };
+  // 受付中の投票(/poll)のメッセージも、同じ仕組みでリアクションを転送してもらう(Gateway は rr.messageIds だけを見るため)
+  const [panels, polls] = await Promise.all([panelMessageIds(env), openPollIds(env)]);
+  return { messageIds: [...panels, ...polls] };
 }
 
 // ---------- 小さな道具 ----------

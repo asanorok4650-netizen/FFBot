@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-FFBot is a Discord bot running as a single **Cloudflare Worker** (`worker.js`, plain ES modules, no build step, no npm dependencies) plus an optional always-on **Gateway relay** (`gateway/`, Node + discord.js, hosted on Render). Features: bump reminders for listing sites (ディス速 / DCafe / DISBOARD), a `/secure` hub of security modules (tickets, verify, lockdown, honeypot, permscan, botgroup, warn, heat, antinuke, joingate, joinraid), reaction roles (`/rr`), channel permission templates (`/channelrole`), permission simulator (`/permsim`), and a gateway status command. All user-facing text, comments, commit messages and the README are in Japanese — keep that convention. This file is the one exception: it is written in English for Claude Code; keep it in English. Feature changes usually update `README.md` (command docs, the ファイル構成 tree) and this file in the same commit.
+FFBot is a Discord bot running as a single **Cloudflare Worker** (`worker.js`, plain ES modules, no build step, no npm dependencies) plus an optional always-on **Gateway relay** (`gateway/`, Node + discord.js, hosted on Render). Features: bump reminders for listing sites (ディス速 / DCafe / DISBOARD), a `/secure` hub of security modules (tickets, verify, lockdown, honeypot, permscan, botgroup, warn, heat, antinuke, joingate, joinraid), reaction roles (`/rr`), reaction polls (`/poll`), channel permission templates (`/channelrole`), permission simulator (`/permsim`), and a gateway status command. All user-facing text, comments, commit messages and the README are in Japanese — keep that convention. This file is the one exception: it is written in English for Claude Code; keep it in English. Feature changes usually update `README.md` (command docs, the ファイル構成 tree) and this file in the same commit.
 
 ## Commands
 
@@ -63,6 +63,13 @@ When adding a permission a feature needs, also add it to `PERMS` in `lib/page.js
 
 ### Other
 `lib/page.js` renders the public landing page (invite link) for any unmatched route — it must not expose guild data. It also renders the privacy policy at `/privacy` (`renderPrivacy`) and the terms of service at `/terms` (`renderTerms`); both share `docHead` and `contactHtml` (operator contact from the optional `PRIVACY_CONTACT` var) and are linked from the landing page, each other and the verify page. When a feature starts storing new kinds of user data or changes retention, update the privacy policy and its `PRIVACY_UPDATED` date in the same commit; bump `TERMS_UPDATED` whenever the terms text changes.
+
+## /poll
+
+- The only command visible to everyone (no `default_member_permissions`); who may create polls is `canCreate` in `features/poll/config.js` (KV `poll:cfg:<g>`, set by `/poll settings`, Manage Guild only). Managing a poll (its 「⚙️ 管理」 button) is for the creator or Manage Guild.
+- Reactions reach it through `/rr`'s forwarding: `features/rr/index.js` `gatewayTargets` appends `openPollIds` to `rr.messageIds`, so opening, closing or reopening a poll must call `pokeGateway`. The Gateway adds `roles` (member roles) to `REACTION_ADD`; an older Gateway omits it and `votes.js` falls back to one member GET.
+- Votes are D1 `poll_votes`. `addVote` is one batch (insert, keep the newest `max_choices` by `seq`, mark `dirty`) so rapid reactions cannot exceed the limit; the bot then deletes the user's dropped reactions, and the resulting `REACTION_REMOVE` finds no vote and does nothing.
+- Live results are not re-rendered per vote: votes set `polls.dirty` and `scheduled` re-renders at most once a minute (and closes polls past `closes_at`). Closed polls are purged 30 days after closing (stated in the privacy policy).
 
 ## /secure modules
 

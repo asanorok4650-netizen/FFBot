@@ -15,6 +15,7 @@ import * as bump from "./bump/index.js";
 import * as ticket from "./ticket/index.js";
 import * as gateway from "./gateway/index.js";
 import * as rr from "./rr/index.js";
+import * as poll from "./poll/index.js";
 import * as channelrole from "./channelrole/index.js";
 import * as permsim from "./permsim/index.js";
 import * as secure from "./secure/index.js";
@@ -30,4 +31,4 @@ import * as joingate from "./joingate/index.js";
 import * as joinraid from "./joinraid/index.js";
 
 // 並び順は、毎分のcronで budget(Discord APIの残り回数)を使う順番でもある。緊急の lockdown を先にする
-export const features = [lockdown, bump, secure, ticket, verify, honeypot, permscan, botgroup, warn, heat, antinuke, joingate, joinraid, gateway, rr, channelrole, permsim];
+export const features = [lockdown, bump, secure, ticket, verify, honeypot, permscan, botgroup, warn, heat, antinuke, joingate, joinraid, gateway, rr, poll, channelrole, permsim];

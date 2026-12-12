@@ -89,7 +89,7 @@ async function requestCatchup(reason) {
 const REFRESH_MS = 15 * 60_000;
 const MISS_REFRESH_MS = 60_000;
 let targets = null; // { [guildId]: { channelId, botIds } }
-let rrMessages = null; // Set<message_id>: リアクションロールを割り当てたメッセージ
+let rrMessages = null; // Set<message_id>: リアクションロールを割り当てたメッセージと、受付中の投票
 let verifyGuilds = null; // Set<guild_id>: 参加時に未認証ロールを付けるサーバー(/secure panel の認証)
 let honeypotChannels = null; // Set<channel_id>: ハニーポットのチャンネル(/secure panel のハニーポット)
 let botgroupGuilds = null; // Set<guild_id>: botにBotロールを自動で付けるサーバー(/secure panel のBotグループ)
@@ -181,7 +181,7 @@ client.on("raw", async (p) => {
   // ③の活動カウントは、ここに追加する(本文は読まず、サーバーID・ユーザーIDだけを数える。メッセージごとにWorkerへは送らず、メモリで集計してまとめて送る)
 });
 
-// ---- リアクションロール(/rr): 割り当てのあるメッセージへのリアクションだけ転送する ----
+// ---- リアクションロール(/rr)と投票(/poll): 割り当てのあるメッセージ・受付中の投票へのリアクションだけ転送する ----
 // 付与・削除の判断はWorker側。ここはリアクションの付け外しを届けるだけ(botのリアクションは無視する)
 const REACTION_TYPES = { MESSAGE_REACTION_ADD: "REACTION_ADD", MESSAGE_REACTION_REMOVE: "REACTION_REMOVE" };
 client.on("raw", async (p) => {
@@ -200,6 +200,7 @@ client.on("raw", async (p) => {
     message_id: d.message_id,
     user_id: d.user_id,
     emoji: { id: d.emoji?.id ?? null, name: d.emoji?.name ?? null },
+    roles: d.member?.roles, // 付けたときだけ届く(投票の「投票できるロール」の確認に使う)
   });
 });
 
