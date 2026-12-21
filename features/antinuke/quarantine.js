@@ -85,6 +85,7 @@ export async function release(env, { gid, uid, guild, member, me, cfg, who }) {
   if (!row) return "隔離中ではありません(すでに解かれています)。";
   if (!guild || !me) return "⚠️ サーバー情報を取得できませんでした。もう一度押してください。";
   const { roles, below } = rankOf(guild, me);
+  // この理由の文で、ロール保護(features/roleguard/rules.js ALLOWED_SELF)は戻したロールを外さない。変えるときは一緒に
   const headers = audit(`Anti-Nuke: 隔離の解除 (${who})`);
   const out = [];
   if (member) {
