@@ -10,6 +10,7 @@ import { textOf } from "../lib/discord.js"; // 判定用テキスト(Worker側�
 import { createHeat } from "./heat.js"; // 荒らし対策(Heat)の計算(features/heat/score.js を Worker と共有)
 import { createAntinuke } from "./antinuke.js"; // Anti-Nuke の監視(features/antinuke/rules.js を Worker と共有)
 import { createJoins } from "./joins.js"; // Join Gate・Anti-Join Raid の判定(features/joingate/rules.js を Worker と共有)
+import { guardOf } from "../features/roleguard/rules.js"; // ロール保護の判定(Worker と共有)
 
 const {
   DISCORD_TOKEN,
@@ -30,7 +31,7 @@ for (const [k, v] of Object.entries({ DISCORD_TOKEN, WORKER_URL, GATEWAY_SECRET 
 const BOARD_BY_BOT = new Map(BOARDS.map((b) => [b.botId, b]));
 
 // GuildMessageReactions: リアクションロール(/rr)のリアクション検知用(特権インテントではない)
-// GuildModeration: Anti-Nuke の監査ログのイベント(GUILD_AUDIT_LOG_ENTRY_CREATE)用(特権インテントではない。botに「監査ログを表示」権限が必要)
+// GuildModeration: Anti-Nuke・ロール保護の監査ログのイベント(GUILD_AUDIT_LOG_ENTRY_CREATE)用(特権インテントではない。botに「監査ログを表示」権限が必要)
 const intents = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMessageReactions, GatewayIntentBits.GuildModeration];
 if (ENABLE_MESSAGE_CONTENT === "1") intents.push(GatewayIntentBits.MessageContent);
 // GuildMembers: メンバーの参加(GUILD_MEMBER_ADD)の検知用。特権インテントなので、Portalで有効にしないまま要求すると接続できない
@@ -83,7 +84,7 @@ async function requestCatchup(reason) {
 
 // ---- 転送先の一覧(設定済みのサーバー・通知チャンネル・対象のbot、リアクションロールのメッセージ) ----
 // Workerの /internal/targets から取る。まだ取れていない間(null)は絞らず全部転送する(取りこぼさないため)
-// 設定を変えたときは、Workerが /refresh を呼んで、すぐに取り直させる(/bump /rr、/secure panel の認証・ハニーポット・Botグループ)
+// 設定を変えたときは、Workerが /refresh を呼んで、すぐに取り直させる(/bump /rr、/secure panel の認証・ハニーポット・Botグループ・ロール保護など)
 // bumpだけは、弾く前に(60秒に1回まで)取り直して判定し直す(bump botの成功メッセージは数が少ないので、取り直しても負担にならない)
 // 定期の取り直しは、/refresh の合図が届かなかったときの予備なので15分おき(Workerへの呼び出しを減らす。Renderのスリープ防止は、Workerからの /health へのpingが別に行う)
 const REFRESH_MS = 15 * 60_000;
@@ -96,6 +97,7 @@ let botgroupGuilds = null; // Set<guild_id>: botにBotロールを自動で付�
 let heatGuilds = null; // { [guild_id]: 判定用の設定 }: 荒らし対策(Heat)がオンのサーバー(/secure panel の荒らし対策)
 let antinukeGuilds = null; // { [guild_id]: { t: 信頼するユーザー, k: { 種類: 件数 }, w: 秒 } }: Anti-Nuke がオンのサーバー
 let joinGuilds = null; // { [guild_id]: { g?: Join Gate の設定, r?: Anti-Join Raid の設定 } }: どちらかがオンのサーバー
+let roleguardGuilds = null; // { [guild_id]: { r: 保護するロール, a: 管理者権限のロールも保護するか } }: ロール保護がオンのサーバー
 let lastRefresh = 0;
 let refreshing = null;
 let warnedContent = false;
@@ -118,6 +120,7 @@ function refreshTargets() {
         heatGuilds = body.heat?.guilds ?? {};
         antinukeGuilds = body.antinuke?.guilds ?? {};
         joinGuilds = body.joingate?.guilds ?? {};
+        roleguardGuilds = body.roleguard?.guilds ?? {};
         if (Object.keys(heatGuilds).length && ENABLE_MESSAGE_CONTENT !== "1" && !warnedContent) {
           warnedContent = true;
           console.warn("荒らし対策(Heat)がオンのサーバーがありますが、ENABLE_MESSAGE_CONTENT=1 ではないため、本文を見る判定(同じ内容・広告・リンク・ブラックリスト)が働きません");
@@ -278,6 +281,26 @@ client.on("raw", (p) => {
   }
 });
 
+// ---- ロール保護(/secure panel のロール保護): オーナー以外が保護するロールを付けた・ロールに管理者権限を足したときだけ、ROLE_GUARD を送る ----
+// 判定は features/roleguard/rules.js(Worker と共有)。ロールの権限は discord.js のキャッシュ(Guilds インテント)で調べる。取り消しと確かめ直しは Worker
+// 一覧がまだ取れていない(null)間は送らない(監査ログの全件を送ってしまうため)
+client.on("raw", async (p) => {
+  if (p.t !== "GUILD_AUDIT_LOG_ENTRY_CREATE") return;
+  const d = p.d;
+  const g = roleguardGuilds?.[d?.guild_id];
+  if (!g) return;
+  const guild = client.guilds.cache.get(d.guild_id);
+  const hit = guardOf(d, g, {
+    ownerId: guild?.ownerId ?? null,
+    selfId: client.user?.id ?? null,
+    roleOf: (rid) => {
+      const r = guild?.roles.cache.get(rid);
+      return r ? { perms: r.permissions.bitfield.toString(), managed: r.managed } : null;
+    },
+  });
+  if (hit) await send({ type: "ROLE_GUARD", guild_id: d.guild_id, executor: d.user_id, reason: d.reason ?? null, ...hit });
+});
+
 // ---- Botグループ(/secure panel のBotグループ): botが入ったら BOT_JOIN として転送する ----
 // botの参加(GUILD_MEMBER_ADD。Server Members Intent が必要)と、botの管理ロールの作成(GUILD_ROLE_CREATE。特権インテント不要)の両方で拾う。
 // 同じbotで2回送らないよう、転送済みを覚えておく。一覧がまだ取れていない(null)間は送らない(Worker側のcronが1時間以内に拾う)
@@ -427,6 +450,7 @@ http
         heat: { guilds: Object.keys(heatGuilds ?? {}).length, users: heat.size() },
         antinuke: { guilds: Object.keys(antinukeGuilds ?? {}).length, watching: antinuke.size() },
         joins: { guilds: Object.keys(joinGuilds ?? {}).length, raiding: joins.raiding() },
+        roleguard: { guilds: Object.keys(roleguardGuilds ?? {}).length },
       };
       if (u.searchParams.get("deep") === "1") body.worker = await pingWorker();
       res.writeHead(200, { "content-type": "application/json" });

@@ -88,6 +88,7 @@ function contextOf(actions) {
 export async function runRestore(env, inc, budget, io, who = "") {
   const gid = inc.guild_id;
   const map = { r: {}, c: {}, pos: false, ...(inc.restore_map ? JSON.parse(inc.restore_map) : {}) };
+  // この理由の文で、ロール保護(features/roleguard/rules.js ALLOWED_SELF)は戻したロール・権限を取り消さない。変えるときは一緒に
   const headers = { "X-Audit-Log-Reason": encodeURIComponent(`Anti-Nuke: 巻き戻し (${who || inc.restore_by || ""})`.slice(0, 400)) };
   const call = async (path, init = {}) => {
     budget.left--;

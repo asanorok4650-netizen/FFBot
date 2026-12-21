@@ -13,6 +13,7 @@ import { loadWc, actionOf as warnActionOf } from "../warn/config.js";
 import { loadAn } from "../antinuke/config.js";
 import { loadJg, actionOf as jgActionOf } from "../joingate/config.js";
 import { loadJr } from "../joinraid/config.js";
+import { loadRg, guarding } from "../roleguard/config.js";
 
 const b = (n) => 1n << BigInt(n);
 const NAMES = [
@@ -45,7 +46,7 @@ const missing = (have, need) => NAMES.filter(([bit]) => (need & bit) === bit && 
 
 // 各モジュールで必要なもの: guild(サーバー全体の権限)・channels([チャンネルID, 権限])・roles(botより下にあるべきロール)
 async function requirements(env, gid, once) {
-  const [sec, tc, vc, lc, hc, bg, wc, an, jg, jr] = await Promise.all([loadSecure, loadTc, loadVc, loadLc, loadHc, loadBg, loadWc, loadAn, loadJg, loadJr].map((load) => once(load, env, gid)));
+  const [sec, tc, vc, lc, hc, bg, wc, an, jg, jr, rg] = await Promise.all([loadSecure, loadTc, loadVc, loadLc, loadHc, loadBg, loadWc, loadAn, loadJg, loadJr, loadRg].map((load) => once(load, env, gid)));
   return [
     ...(sec.logChannelId ? [{ emoji: "📝", name: "セキュリティログ", guild: 0n, channels: [[sec.logChannelId, POST]] }] : []),
     {
@@ -100,6 +101,9 @@ async function requirements(env, gid, once) {
     ...(jr.enabled
       ? [{ emoji: "🌊", name: "Anti-Join Raid", guild: jr.responses.includes("invites") ? MANAGE_GUILD : 0n, channels: jr.logChannelId ? [[jr.logChannelId, POST]] : [] }]
       : []),
+    // ロール保護: 監査ログのイベントを受け取るのに「監査ログを表示」、外すのに「ロールの管理」と、保護するロールより上の bot のロール
+    // (管理者権限のロールの位置は、ロール保護のパネルで確かめる)
+    ...(rg.enabled && guarding(rg) ? [{ emoji: "👑", name: "ロール保護", guild: VIEW_AUDIT_LOG | MANAGE_ROLES, roles: rg.roles }] : []),
   ];
 }
 

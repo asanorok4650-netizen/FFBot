@@ -163,6 +163,15 @@
   - 検知したときの対応(複数選べる。**選ばなければログだけ**): **招待を一時停止**(Discord の「招待を一時停止」。botに「サーバーの管理」権限が必要)/ **認証パネルを一時停止**(認証パネルのボタン・Web認証で認証できなくする)。対応を続ける時間は30分〜24時間(既定1時間)で、時間がたつと自動で元に戻る
   - ログには、Heat・内訳・行った対応・参加した人の一覧が出る。対応を続ける間に参加した人は、10秒ごとに同じログに追記する(参加者のIDは保存しない)。ログのボタン(管理者のみ): **⏹ 対応を終えて元に戻す** / ログだけのときは **🔗 招待も一時停止**・**🔐 認証パネルも一時停止** で、あとから対応できる。パネルの「⏹ 対応を終える」でも終えられる
   - **Heat の計算とふだんの記録は Gateway(Render)のメモリだけで行う**。対応中の状態は KV に期限つきで置くだけで、D1 は使わない。Gateway の再起動で Heat は0に戻る。使うには Join Gate と同じく Server Members Intent と `ENABLE_GUILD_MEMBERS=1` が必要
+- **👑 ロール保護**(導入作業はいらない。パネルでオンにする)
+  - 選んだロール(最大25)を、**サーバーのオーナーだけが付けられる**ようにする。オーナー以外(管理者・ほかの bot)が付けたら、すぐに外してセキュリティログに記録し、オーナーに DM する(DM は1分に1回まで。パネルで「失敗時だけ」にできる)
+  - **👑 管理者権限のロールも保護**(既定オン): 選ばなくても、管理者権限を持つロールはすべて保護する。オーナー以外がロールに管理者権限を足したとき(ロールの作成・編集、@everyone も)は、そのロールから **管理者権限だけ** を外す(ほかの権限の変更はそのまま)。新しく管理者のロールを作って付ける・既存のロールに管理者権限を足す、という抜け道をふさぐため
+  - FFBot 自身の付与(`/rr`・認証などの機能)も、管理者が設定したものなので外す(その機能の設定から保護するロールを外す)。外さないのは、オーナーの付与と、Anti-Nuke の「🔓 隔離を解く」「♻️ 巻き戻し」で戻したロールだけ。bot や連携サービスの管理ロールは外せないので対象にしない
+  - **このパネルを操作できるのはオーナーだけ**(ほかの管理者は状態を見るだけ。保護を外してから付ける、ができないように)
+  - パネルには、いま保護しているロール(管理者権限のロールの一覧も)と、bot のロールより上にあって外せないロールが出る
+  - **判定は Gateway(Render)のメモリだけで行い、保存しない**。Worker に届くのは、オーナー以外が保護するロールを付けた・ロールに管理者権限を足したときだけ。Worker はサーバー情報を取り直して、オーナーではないこと・いまも保護するロールであることを確かめてから外す
+  - 使うには Gateway(`GuildModeration` インテント。特権ではない)と、botの「**監査ログを表示**」「**ロールの管理**」権限、**保護するロールより上にある bot のロール** が必要
+  - 防げないこと: 付けてから外すまでの数秒の間の操作。監査ログに出ない付与(サーバーのオンボーディングなど)。bot のロールより上のロールは外せない。Gateway が止まっている間の付与(あとから拾わない)
 
 **特殊なチャンネルの権限の自動設定について:** 間違えて普通のチャンネルを選んだときに変えてしまわないよう、直近の投稿に人(bot以外)の書き込みがあるチャンネルは自動では設定しない。そのときは各パネルの「🔒 チャンネルの権限」で設定する(一度設定したチャンネルは、次からは自動で設定し直す)。変えるのは上に書いた権限だけで、ほかの権限の上書きはそのまま残す。
 
@@ -179,6 +188,8 @@ Botグループには、botに「ロールの管理」権限と、Botロール�
 荒らし対策には、botに「メッセージの管理」と、処罰に応じた「メンバーをタイムアウト」「メンバーをキック」「メンバーをBAN」権限、相手より上にあるbotのロールが必要。
 
 Anti-Nuke には、botに「監査ログを表示」権限が必要。隔離には、さらに「ロールの管理」「メンバーをタイムアウト」権限と、**できるだけ上にある bot のロール**(隔離ロールと、隔離する人のロールより上)が必要。巻き戻しには「チャンネルの管理」「ロールの管理」「メンバーをBAN」「メンバーをキック」「Webhook の管理」権限(サーバー名などの設定を戻すには「サーバーの管理」も)が必要で、作り直すロールの権限は bot が持っているものに限られる(bot に管理者権限があると確実)。
+
+ロール保護には、botに「監査ログを表示」「ロールの管理」権限と、保護するロール(管理者権限のロールも保護するなら、管理者権限を持つロールすべて)より上にあるbotのロールが必要。
 
 Join Gate には、対応に応じた「メンバーをタイムアウト」「メンバーをキック」権限と、相手より上にあるbotのロールが必要(ログだけなら不要)。Anti-Join Raid の「招待を一時停止」には、botに「サーバーの管理」権限が必要。
 
@@ -276,6 +287,7 @@ features/
   antinuke/               Anti-Nuke(入口・cron index.js、判定のルール rules.js(Gateway と共有)、事件のログ・ボタン core.js、隔離と解除 quarantine.js、巻き戻し restore.js、設定 config.js、D1 store.js、パネル panel.js)
   joingate/               Join Gate(入口 index.js、条件の確認と参加の Heat の判定 rules.js(Gateway と共有)、ログ・対応 core.js、設定 config.js、Anti-Join Raid と共有する Gateway 用の一覧 targets.js、パネル panel.js)
   joinraid/               Anti-Join Raid(入口 index.js、レイドのログ・対応・ボタン core.js、対応中の状態・招待の一時停止 state.js、設定 config.js、パネル panel.js)
+  roleguard/              ロール保護(入口 index.js、判定のルール rules.js(Gateway と共有)、取り消し・ログ core.js、設定 config.js、パネル panel.js)
   honeypot/               ハニーポット(処分 index.js、設定 config.js、警告文・カウンターの D1 store.js、ハニーポットの編集パネル panel.js、偽装(名前の変更・すぐ消す投稿)decoy.js)
   lockdown/               ロックダウン(入口・cron index.js、処理 core.js、設定 config.js、D1 store.js、ロックダウンのパネル panel.js)
   permsim/                /permsim(入口 index.js、コマンド定義 command.js、権限の計算 core.js)
@@ -283,7 +295,7 @@ features/
   rr/                     /rr(入口 index.js、コマンド定義 command.js、リアクション処理 realtime.js、D1 store.js、絵文字 emoji.js)
   channelrole/            /channelrole(入口 index.js、コマンド定義 command.js、権限の上書き core.js、D1 store.js)
   gateway/                /gateway(接続確認)と、Gatewayからのイベントの受け口
-gateway/                  Render で常駐する Discord Gateway の中継(gateway/README.md。デプロイは毎日 午前3時ごろに GitHub Actions から。荒らし対策の Heat の計算 heat.js、Anti-Nuke の監視 antinuke.js、Join Gate・Anti-Join Raid の判定 joins.js)
+gateway/                  Render で常駐する Discord Gateway の中継(gateway/README.md。デプロイは毎日 午前3時ごろに GitHub Actions から。荒らし対策の Heat の計算 heat.js、Anti-Nuke の監視 antinuke.js、Join Gate・Anti-Join Raid の判定 joins.js。ロール保護の判定は index.js)
 scripts/register-commands.mjs   各機能の command を集めて登録
 ```
 

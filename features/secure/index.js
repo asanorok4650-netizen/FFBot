@@ -21,6 +21,7 @@ import { heatPanel, heatSummary } from "../heat/panel.js";
 import { antinukePanel, antinukeSummary } from "../antinuke/panel.js";
 import { joingatePanel, joingateSummary } from "../joingate/panel.js";
 import { joinraidPanel, joinraidSummary } from "../joinraid/panel.js";
+import { roleguardPanel, roleguardSummary } from "../roleguard/panel.js";
 
 export { command } from "./command.js";
 export const prefix = "sc:";
@@ -128,6 +129,16 @@ const MODULES = [
     description: "参加の Heat で大量参加(レイド)を検知し、ログ・招待の一時停止・認証パネルの一時停止を行う",
     summary: joinraidSummary,
     open: (env, gid, note) => joinraidPanel(env, gid, note),
+    // 導入作業はいらない(setup なし)。パネルでオンにする
+  },
+  {
+    key: "roleguard",
+    name: "ロール保護",
+    emoji: "👑",
+    description: "管理者などのロールを、オーナーだけが付けられるようにする(ほかの人が付けたら自動で外す)",
+    summary: roleguardSummary,
+    // 操作できるのはオーナーだけなので、開いた人を渡す
+    open: (env, gid, note, { user } = {}) => roleguardPanel(env, gid, note, { user }),
     // 導入作業はいらない(setup なし)。パネルでオンにする
   },
 ];
