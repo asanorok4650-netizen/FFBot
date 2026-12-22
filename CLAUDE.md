@@ -15,14 +15,16 @@ for f in $(git ls-files '*.js' '*.mjs'); do node --check "$f" || echo "FAIL $f";
 node -e 'import("./worker.js").then(m => console.log(Object.keys(m.default)))'   # → [ 'scheduled', 'fetch' ]
 ```
 
+To check logic without Discord, import it from a throwaway script: the shared `score.js` / `rules.js` files are pure, and `createHeat` / `createAntinuke` / `createJoins` in `gateway/` take injected `send`, `guilds`, `now` and `setTimer` (no `npm install` needed).
+
 - Deploy the Worker: `npx wrangler deploy` (config in `wrangler.toml`; cron runs every minute; `keep_vars = true` preserves dashboard vars)
 - Tail logs: `npx wrangler tail`
 - Register slash commands (only needed when a `command.js` changes): `DISCORD_TOKEN=... DISCORD_APP_ID=... npm run register` — also available as the manual GitHub Action "Register Discord commands"
 - New D1 database: `wrangler d1 execute ffbot --remote --file=schema.sql`
-- Existing D1 database: apply unapplied files in `migrations/` in order (`--file=migrations/00N-*.sql`). When changing the schema, update **both** `schema.sql` and add a new numbered migration (and the list in `schema.sql`'s header comment).
+- Existing D1 database: apply unapplied files in `migrations/` in order (`--file=migrations/00N-*.sql`). When changing the schema, update **both** `schema.sql` and add a new numbered migration (and the list in `schema.sql`'s header comment). Migrations are applied by hand, but the Worker deploys on every merge: apply a new migration **before** merging, and keep it compatible with the Worker version still running.
 - Gateway setup, deploys and verification are documented in `gateway/README.md` (Render settings, env vars, the daily deploy workflow and its first-time setup). What matters when changing code:
   - The Gateway is deployed only once a day, at 02:47 JST, and only when `gateway/` (excluding its `.md` files), `features/bump/boards.js`, `lib/discord.js`, `features/heat/score.js`, `features/antinuke/rules.js`, `features/joingate/rules.js` or `features/roleguard/rules.js` changed. A scheduled run that GitHub delays past the 02:00–06:00 JST window skips and leaves the deploy to the next night. The Worker deploys on every merge, so it can be newer than the Gateway for a day or more: keep it compatible with the previous Gateway. If `gateway/index.js` starts importing another repo file, add it to `PATHS` in `.github/workflows/deploy-gateway.yml`. Those six shared files currently import nothing, so `PATHS` stays complete; if one of them gains an import, that file must go into `PATHS` too.
-  - Run it locally from the **repo root** (`npm install --prefix gateway && node gateway/index.js`), since it imports `features/bump/boards.js`, `lib/discord.js`, `features/heat/score.js`, `features/antinuke/rules.js`, `features/joingate/rules.js` and `features/roleguard/rules.js`. Setting `ENABLE_MESSAGE_CONTENT=1` / `ENABLE_GUILD_MEMBERS=1` without enabling that privileged intent in the Developer Portal makes login fail.
+  - Run it locally from the **repo root** (`npm install --prefix gateway && node gateway/index.js`), since it imports the shared files above. Setting `ENABLE_MESSAGE_CONTENT=1` / `ENABLE_GUILD_MEMBERS=1` without enabling that privileged intent in the Developer Portal makes login fail.
 
 Worker env: `DISCORD_TOKEN` (secret), `DISCORD_PUBLIC_KEY`, `DISCORD_APP_ID`, optional `SUBREQUEST_BUDGET` (default 35, for the free-tier 50 subrequest limit per invocation), `POLL_EVERY_MIN` (fallback cron history-poll interval in minutes, default 10; set 1 when running without the Gateway), `GATEWAY_SECRET`, `GATEWAY_HEALTH_URL`, `VERIFY_HASH_KEY` (secret; enables verify's web method, changing it orphans existing marks), `PRIVACY_CONTACT` (operator contact shown on `/privacy` and `/terms`; never commit it). Discord's Interactions Endpoint URL is `https://<worker>/interactions`. Bindings: `KV` and `DB` (D1 `ffbot`).
 
@@ -50,7 +52,7 @@ Typical file split per feature: `command.js` (definition), `index.js` (entry/han
 - **D1**: anything needing atomicity. `bump_state` uses a conditional upsert (`INSERT ... ON CONFLICT DO UPDATE ... WHERE phase = 'watching' AND last_seen < ?`, `claimBump`) so that Gateway events (CREATE + UPDATE) and the cron poll can race on the same bump and only one wins — this was moved off KV because duplicate thank-you messages were sent. `/rr` and `/channelrole` tables are also in D1 (see `schema.sql` comments for each table's meaning).
 
 ### Bump detection (two paths)
-1. **Realtime**: Gateway (`gateway/index.js`) forwards board-bot messages to `POST /internal/gateway` (auth: `Bearer GATEWAY_SECRET`); `features/bump/realtime.js` handles them.
+1. **Realtime**: Gateway (`gateway/index.js`) forwards board-bot messages to `POST /internal/gateway` (auth: `Bearer GATEWAY_SECRET`); `features/bump/realtime.js` handles them. `READY` (Gateway start or reconnect) immediately polls every guild's history to catch bumps missed while it was down.
 2. **Fallback cron**: `features/bump/notify.js` polls channel history each minute within a subrequest `budget`, state machine `watching → cooldown → notifying` (claim with `claimed_at`, reclaimable after 2 min).
 Board definitions (bot ID, keyword, cooldown, command mention) live in `features/bump/boards.js` and are shared with the Gateway. Detection searches `textOf(m)` (JSON of content + embeds + components) so board message format differences don't matter.
 
@@ -81,7 +83,7 @@ Each module's details (flow, custom_ids, KV keys, D1 tables, Discord call counts
 - Security log: `secureLog` in `features/secure/store.js`. Modules with their own log channel fall back to it.
 
 ### Lockdown
-Batched via `core.js` `step` under a lease in `lockdown_state`, continued by cron. Its confirmation and verify's quiz use `lib/challenge.js` (HMAC-signed custom_ids, nothing stored), as does antinuke's restore confirm.
+Batched via `core.js` `step` under a lease in `lockdown_state`, continued by cron. Its confirmation and verify's quiz and web links use `lib/challenge.js` (HMAC-signed custom_ids / URL tokens, nothing stored), as does antinuke's restore confirm.
 
 ### Ticket / verify
 - `lib/posted.js` remembers where panels were posted and PATCHes them; `lib/special.js` sets the overwrites of the verify, ticket and honeypot channels (forced channels are remembered as `permsChannel(s)`).
